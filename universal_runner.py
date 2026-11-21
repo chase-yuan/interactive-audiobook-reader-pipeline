@@ -717,6 +717,13 @@ def build_and_verify_reader(
         book_id=slug_id,
     )
 
+    try:
+        from apply_book_typing import apply_typing_to_book
+        apply_typing_to_book(str(out_html), force_rebuild=True)
+        print(f"[Stage 5.5] Automatically injected interactive shadow typing engine into {out_html.name}", flush=True)
+    except Exception as e:
+        print(f"[Stage 5.5 Warning] Could not inject typing mode into master reader: {e}", flush=True)
+
     print(f"\n=== [Stage 6: Static Smoke Check & Audio Probes] ===", flush=True)
     smoke = smoke_check_html(out_html, expected_chapters=len(chapters_meta))
     if smoke["status"] != "passed":
@@ -828,7 +835,15 @@ def build_reader_pipeline(
     metadata_file = target_dir / "chapter_metadata.json"
     if manifest_path and manifest_path.is_file():
         manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        chapters_meta = manifest_data.get("chapters", manifest_data)
+        raw_manifest_rows = manifest_data.get("chapters", manifest_data)
+        chapters_meta = []
+        for idx, row in enumerate(raw_manifest_rows):
+            num = row.get("num", row.get("chapter", idx))
+            item = dict(row)
+            item["num"] = num
+            if "hrefs" not in item and "href" in item:
+                item["hrefs"] = [item["href"]]
+            chapters_meta.append(item)
     elif metadata_file.is_file():
         try:
             m_data = json.loads(metadata_file.read_text(encoding="utf-8"))
@@ -984,7 +999,7 @@ def build_reader_pipeline(
             prefix=prefix,
             voice=auto_voice,
             speed=voice_speed,
-            concurrency=min(concurrency, 4),
+            concurrency=min(concurrency, 2),
             tts_engine=tts_engine,
         )
     elif mode == "complete":
