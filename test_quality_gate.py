@@ -21,6 +21,7 @@ class QualityGateSmokeTests(unittest.TestCase):
 <div id="chineseLockBtn"></div>
 <div id="repeatBtn"></div>
 <div id="focusModeBtn"></div>
+<div id="typingModeBtn"></div>
 <div id="marginaliaNote"></div>
 <div id="bottomControlDock"></div>
 <audio id="audioTrack" src="audio.mp3"></audio>
@@ -35,6 +36,7 @@ function setShadowRepetitions() {{}}
 function toggleFocusMode() {{}}
 function cycleMainRepeat() {{}}
 function toggleChineseLock() {{}}
+function toggleTypingMode() {{}}
 </script>
 </body>
 </html>

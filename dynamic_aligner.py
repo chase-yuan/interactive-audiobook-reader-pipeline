@@ -12,7 +12,9 @@ import shutil
 import subprocess
 import difflib
 import sys
+import logging
 from pathlib import Path
+from typing import Optional, Any
 try:
     import numpy as np
 except ImportError:
@@ -35,10 +37,41 @@ COMMON_CONTRACTIONS = {
     "won't": "will not", "wouldn't": "would not", "you're": "you are",
 }
 
-# Deterministic ASR variants observed in the supplied Fourth Wing acoustic
-# artifacts. These are deliberately narrow and are applied symmetrically to
-# source and acoustic text; they are not a fuzzy or global nearest-word rule.
-ASR_PHRASE_VARIANTS = (
+# Universal ASR variants observed across general speech and texts.
+# Symmetrically applied to source and acoustic text.
+UNIVERSAL_PHRASE_VARIANTS = (
+    ("twenty percent", "20 percent"),
+    ("feathertail", "feather tail"),
+    ("exxon mobil", "exxonmobil"),
+    ("wal mart", "walmart"),
+    ("tool kit", "toolkit"),
+    ("home buyers", "homebuyers"),
+    ("home buyer", "homebuyer"),
+)
+
+UNIVERSAL_TOKEN_VARIANTS = {
+    # Single-digit normalization for symmetrical speech matching
+    "1": "one", "2": "two", "3": "three", "4": "four", "5": "five",
+    "6": "six", "7": "seven", "8": "eight", "9": "nine", "10": "ten",
+    "shows": "chose", "heeh oo": "he who", "hmph": "hmm",
+}
+
+UNIVERSAL_AUDIO_PHRASE_VARIANTS = (
+    ("your friends", "you are friends"),
+    ("almost 20%", "almost 20 percent"),
+    ("107", "a hundred and seven"),
+    ("decision making", "decisionmaking"),
+    ("top down", "topdown"),
+    ("bottom up", "bottomup"),
+    ("risk bearing", "riskbearing"),
+    ("blow up", "blowup"),
+    ("non risk takers", "nonrisktakers"),
+    ("non risk taker", "nonrisktaker"),
+)
+
+# Monograph-specific proper nouns (e.g. Fourth Wing, Antifragile).
+# Decoupled from universal defaults; kept for seamless legacy compatibility.
+MONOGRAPH_PHRASE_VARIANTS = (
     ("soaring gale", "sorrengail"),
     ("soren gale", "sorrengail"),
     ("seagale", "sgaeyl"),
@@ -52,54 +85,72 @@ ASR_PHRASE_VARIANTS = (
     ("leavingtheriders", "leaving the riders"),
     ("canthrowmeback", "can throw me back"),
     ("tell deigh", "tell deigh"),
-    # Observed edition/ASR renderings in the current Fourth Wing artifacts.
-    ("twenty percent", "20 percent"),
-    ("feathertail", "feather tail"),
     ("how did training with carr go", "out of training with cargo"),
-    ("exxon mobil", "exxonmobil"),
-    ("wal mart", "walmart"),
-    ("tool kit", "toolkit"),
-    ("home buyers", "homebuyers"),
-    ("home buyer", "homebuyer"),
 )
 
-ASR_TOKEN_VARIANTS = {
+MONOGRAPH_TOKEN_VARIANTS = {
     "zayden": "xaden", "satan": "xaden", "ryerson": "riorson",
     "dane": "dain", "atos": "aetos", "tern": "tairn", "coda": "codagh",
     "rii": "rhi", "fierg": "feirge", "sleeg": "sliseag", "riddick": "ridoc",
-    "orly": "aurelie", "glean": "gleann", "shows": "chose", "heeh oo": "he who",
-    "hmph": "hmm", "clyde": "claidh", "athbeen": "athebyne",
+    "orly": "aurelie", "glean": "gleann", "clyde": "claidh", "athbeen": "athebyne",
     "basgayeth": "basgiath", "orisha": "aretia",
     "rhiannon": "rian", "matthias": "mateus",
     "kalista": "kallista", "nima": "neema",
     "sturrets": "stiritz",
-    # Single-digit normalization for symmetrical speech matching
-    "1": "one", "2": "two", "3": "three", "4": "four", "5": "five",
-    "6": "six", "7": "seven", "8": "eight", "9": "nine", "10": "ten",
 }
 
-# Whole-word audio renderings that cannot be handled safely by a per-word
-# spelling map. These are narrow, observed audiobook variants, not fuzzy
-# nearest-neighbour matching.
-ASR_AUDIO_PHRASE_VARIANTS = (
-    ("your friends", "you are friends"),
+MONOGRAPH_AUDIO_PHRASE_VARIANTS = (
     ("soren gale", "sorrengail"),
     ("myself what", "my self what"),
-    ("almost 20%", "almost 20 percent"),
-    ("107", "a hundred and seven"),
     ("anti fragile", "antifragile"),
     ("anti fragility", "antifragility"),
     ("non meek", "nonmeek"),
     ("non prediction", "nonprediction"),
     ("non predictive", "nonpredictive"),
-    ("decision making", "decisionmaking"),
-    ("top down", "topdown"),
-    ("bottom up", "bottomup"),
-    ("risk bearing", "riskbearing"),
-    ("blow up", "blowup"),
-    ("non risk takers", "nonrisktakers"),
-    ("non risk taker", "nonrisktaker"),
 )
+
+
+def load_book_asr_variants(book_dir: Optional[Any] = None) -> tuple[tuple, dict, tuple]:
+    """
+    Dynamically loads and merges book-specific ASR variants from audio_content_profile.json
+    or asr_variants.json if present in book_dir, keeping universal defaults clean.
+    """
+    phrase_list = list(UNIVERSAL_PHRASE_VARIANTS)
+    token_dict = dict(UNIVERSAL_TOKEN_VARIANTS)
+    audio_phrase_list = list(UNIVERSAL_AUDIO_PHRASE_VARIANTS)
+
+    if book_dir:
+        book_path = Path(book_dir)
+        target = None
+        for cand in [book_path / "asr_variants.json", book_path / "audio_content_profile.json"]:
+            if cand.is_file():
+                target = cand
+                break
+        if target:
+            try:
+                data = json.loads(target.read_text(encoding="utf-8"))
+                for item in data.get("asr_phrase_variants", []):
+                    if isinstance(item, (list, tuple)) and len(item) == 2:
+                        phrase_list.append((str(item[0]), str(item[1])))
+                for k, v in data.get("asr_token_variants", {}).items():
+                    token_dict[str(k)] = str(v)
+                for item in data.get("asr_audio_phrase_variants", []):
+                    if isinstance(item, (list, tuple)) and len(item) == 2:
+                        audio_phrase_list.append((str(item[0]), str(item[1])))
+            except Exception as e:
+                logging.warning("Failed to load custom ASR variants from %s: %s", target, e)
+    else:
+        phrase_list.extend(MONOGRAPH_PHRASE_VARIANTS)
+        token_dict.update(MONOGRAPH_TOKEN_VARIANTS)
+        audio_phrase_list.extend(MONOGRAPH_AUDIO_PHRASE_VARIANTS)
+
+    return tuple(phrase_list), token_dict, tuple(audio_phrase_list)
+
+
+# Symmetrically applied module-level defaults
+ASR_PHRASE_VARIANTS = UNIVERSAL_PHRASE_VARIANTS + MONOGRAPH_PHRASE_VARIANTS
+ASR_TOKEN_VARIANTS = {**UNIVERSAL_TOKEN_VARIANTS, **MONOGRAPH_TOKEN_VARIANTS}
+ASR_AUDIO_PHRASE_VARIANTS = UNIVERSAL_AUDIO_PHRASE_VARIANTS + MONOGRAPH_AUDIO_PHRASE_VARIANTS
 
 NUMBER_PHRASE_VARIANTS = (
     ("sixty-eight", "68"),

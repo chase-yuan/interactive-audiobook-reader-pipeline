@@ -141,15 +141,20 @@ class TestTypingPrototype(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             test_html = os.path.join(tmpdir, "index.html")
-            source_file = "/Users/lindy/Vault/Audible/books/misbehaving/index.html.bak"
-            if not os.path.exists(source_file):
-                source_file = "/Users/lindy/Vault/Audible/books/misbehaving/index.html"
-            if os.path.exists(source_file):
+            source_file = os.environ.get("TEST_READER_FIXTURE", "")
+            if source_file and os.path.exists(source_file):
                 with open(source_file, "r", encoding="utf-8") as f:
                     content = f.read()
             else:
                 from build_prototype import generate_synthetic_base_reader
                 content = generate_synthetic_base_reader()
+                # Prepare a clean pre-upgrade reader fixture
+                content = content.replace('<button class="dock-chip" id="typingModeBtn" onclick="toggleTypingMode()" aria-label="Typing practice mode (Shortcut: K)">Typing</button>', '')
+                idx = content.find('<!-- PROTOTYPE V15:')
+                if idx != -1:
+                    body_idx = content.rfind('</body>')
+                    if body_idx != -1:
+                        content = content[:idx] + content[body_idx:]
             with open(test_html, "w", encoding="utf-8") as f:
                 f.write(content)
 

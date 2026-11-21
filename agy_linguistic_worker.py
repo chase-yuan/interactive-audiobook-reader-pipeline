@@ -248,6 +248,8 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
             if model_name == "deepseek":
                 raw_output = _call_deepseek_batch(prompt, timeout=timeout)
             else:
+                if len(prompt) > 32768:
+                    sys.stderr.write(f"⚠️ [AGY_WORKER] Warning: Batch {batch_idx + 1} prompt payload size ({len(prompt)} chars) nears argv limit.\n")
                 completed = subprocess.run(
                     base_cmd + ["--output-format", "text", "--print-timeout", print_timeout, "--print", prompt],
                     cwd=str(cwd),
@@ -324,8 +326,8 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
             verify_analysis(ordered_batch, batch)
             try:
                 atomic_write_json(cache_file, ordered_batch)
-            except Exception:
-                pass
+            except Exception as write_err:
+                sys.stderr.write(f"⚠️ [AGY_WORKER] Warning: Failed to persist batch cache {cache_file.name}: {write_err}\n")
             return ordered_batch
         except subprocess.TimeoutExpired:
             last_error = f"agy timed out after {timeout}s on batch {batch_idx + 1} (model {model_name})"

@@ -97,25 +97,50 @@ async def _synthesize_edge_audio_bytes(text: str, voice: str, rate: str) -> byte
     return bytes(data)
 
 
+_FFMPEG_SEMAPHORE = threading.Semaphore(2)
+
+
 def _decode_mp3_to_pcm(mp3_bytes: bytes, target_sr: int = EDGE_SAMPLE_RATE) -> Any:
-    """Decode MP3 bytes to float32 mono PCM numpy array via ffmpeg."""
+    """Decode MP3 bytes to float32 mono PCM numpy array via in-memory soundfile or bounded ffmpeg."""
     if np is None:
         raise RuntimeError("numpy is required for PCM decoding in edge_synthesizer")
-    cmd = [
-        FFMPEG_BIN,
-        "-y",
-        "-f", "mp3",
-        "-i", "pipe:0",
-        "-f", "f32le",
-        "-ar", str(target_sr),
-        "-ac", "1",
-        "pipe:1"
-    ]
-    proc = subprocess.run(cmd, input=mp3_bytes, capture_output=True, check=False)
-    if proc.returncode != 0:
-        err = proc.stderr.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"FFmpeg MP3 decoding failed (exit {proc.returncode}): {err}")
-    return np.frombuffer(proc.stdout, dtype=np.float32)
+
+    # 1. High-performance in-memory decoding via soundfile (0 subprocesses, 0 file descriptors)
+    try:
+        import soundfile as sf
+        import io
+        samples, sr = sf.read(io.BytesIO(mp3_bytes), dtype="float32")
+        if samples.ndim > 1:
+            samples = np.mean(samples, axis=1)
+        if sr == target_sr:
+            return samples.astype(np.float32)
+        try:
+            import scipy.signal
+            num_samples = int(len(samples) * float(target_sr) / float(sr))
+            resampled = scipy.signal.resample(samples, num_samples)
+            return resampled.astype(np.float32)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+    # 2. Resilient bounded FFmpeg fallback (semaphore guarantees at most 2 concurrent ffmpeg pipes)
+    with _FFMPEG_SEMAPHORE:
+        cmd = [
+            FFMPEG_BIN,
+            "-y",
+            "-f", "mp3",
+            "-i", "pipe:0",
+            "-f", "f32le",
+            "-ar", str(target_sr),
+            "-ac", "1",
+            "pipe:1"
+        ]
+        proc = subprocess.run(cmd, input=mp3_bytes, capture_output=True, check=False)
+        if proc.returncode != 0:
+            err = proc.stderr.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"FFmpeg MP3 decoding failed (exit {proc.returncode}): {err}")
+        return np.frombuffer(proc.stdout, dtype=np.float32)
 
 
 def synthesize_sentence_edge(

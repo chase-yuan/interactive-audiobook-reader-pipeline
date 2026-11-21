@@ -334,10 +334,7 @@ def build_master_reader(book_title, book_subtitle, book_author, chapters_config,
                     or bool(re.match(r"^\d{4}[\-–—](\d{2,4}|now)$", rt_s, re.I))
                     or bool(re.match(r"^\s*by\s+[A-Z]", rt_s))
                     or (rt_s.isupper() and len(rt_s.split()) <= 4)
-                    or rt_s in {
-                        "Light", "Temperature", "Meal times", "Exercise", "Foundational", "Behavioral", "Pharmacological",
-                        "Animal-Based", "Design", "Marketing", "Sales", "Legal", "The Manhattan Project", "Vaccines", "Antibiotics"
-                    }
+                    or bool(s.get("is_heading", False))
                 ):
                     is_intext_heading = True
             is_citation = raw_text.strip().startswith(("—", "–", "--", "- "))
@@ -3333,6 +3330,12 @@ scheduleMainDockHide();
     # fragments. Normalize escaped braces from the plain fragment before
     # writing JavaScript to the generated document.
     html_tail = html_tail.replace("{{", "{").replace("}}", "}")
-    atomic_write_text(output_html_path, html_head + html_tail)
+    full_html = html_head + html_tail
+    try:
+        from build_prototype import inject_typing_mode_to_html
+        full_html = inject_typing_mode_to_html(full_html, remote_passkey_gate=False)
+    except Exception:
+        pass
+    atomic_write_text(output_html_path, full_html)
         
     print(f"Master multi-chapter interactive reader successfully compiled -> {output_html_path}")

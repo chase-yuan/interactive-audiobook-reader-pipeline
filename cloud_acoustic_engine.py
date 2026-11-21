@@ -8,6 +8,7 @@ exponential-backoff retry on rate limits, and seamless fallback to Apple Silicon
 
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -65,8 +66,8 @@ def resolve_groq_api_keys(api_key: Optional[str] = None) -> List[str]:
                 for k in data:
                     if isinstance(k, str) and k.startswith("gsk_") and k not in keys:
                         keys.append(k.strip())
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.debug("Failed to parse Groq keys from %s: %s", keys_json_file, exc)
 
     for cand in [Path.home() / ".config" / "groq" / "key", Path.home() / ".gemini" / "groq_key"]:
         if cand.is_file():
@@ -74,8 +75,8 @@ def resolve_groq_api_keys(api_key: Optional[str] = None) -> List[str]:
                 c = cand.read_text(encoding="utf-8").strip()
                 if c.startswith("gsk_") and c not in keys:
                     keys.append(c)
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.debug("Failed to read Groq key from %s: %s", cand, exc)
 
     return keys
 

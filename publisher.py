@@ -4,6 +4,13 @@ Publication is an explicit protocol, not a shell script.  Every completed step i
 recorded atomically and reused only while the release fingerprint is unchanged.
 The public Git commit is created only after every audio object passes strict
 beginning/middle/end HTTP 206 probes.
+
+ARCHITECTURE NOTE:
+This module provides single-file manifest-driven publication (reader.html -> book_id.html,
+audio_manifest.json, Cloudflare R2 bucket, git stage/push).
+For chunked production publishing to the central Audible online library (with passkey gate,
+chapter chunk slicing, and library index updates), use the canonical pipeline entrypoint:
+`universal_runner.py --publish` or `pipeline.py --book-dir <dir> --publish`.
 """
 
 from __future__ import annotations

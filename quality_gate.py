@@ -18,6 +18,7 @@ REQUIRED_IDS = (
     "chineseLockBtn",
     "repeatBtn",
     "focusModeBtn",
+    "typingModeBtn",
     "marginaliaNote",
     "bottomControlDock",
 )
@@ -31,6 +32,7 @@ REQUIRED_FUNCTIONS = (
     "toggleFocusMode",
     "cycleMainRepeat",
     "toggleChineseLock",
+    "toggleTypingMode",
 )
 
 
@@ -276,7 +278,8 @@ def smoke_check_html(html_path: Path, expected_chapters=None, audio_path=None):
         if f'id="{element_id}"' not in content:
             errors.append(f"missing required element id: {element_id}")
     for function_name in REQUIRED_FUNCTIONS:
-        if not re.search(rf"function\s+{re.escape(function_name)}\s*\(", content):
+        func_pattern = rf"(?:function\s+{re.escape(function_name)}\s*\(|(?:window\.)?{re.escape(function_name)}\s*=\s*function\s*\()"
+        if not re.search(func_pattern, content):
             errors.append(f"missing required JavaScript function: {function_name}")
 
     # Validate JavaScript AST syntax in script blocks

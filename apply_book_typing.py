@@ -18,6 +18,7 @@ import json
 import hashlib
 import shutil
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -46,8 +47,8 @@ def validate_reader_ast(html_content: str) -> None:
     });
     console.log('ALL_SCRIPTS_VALID');
     """
-    tmp_path = f"/tmp/_ast_check_{os.getpid()}.html"
-    with open(tmp_path, "w", encoding="utf-8") as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".html", encoding="utf-8", delete=False) as f:
+        tmp_path = f.name
         f.write(html_content)
     try:
         proc = subprocess.run(
