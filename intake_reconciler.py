@@ -221,8 +221,18 @@ def parse_epub(epub_path: Path, cover_output: Optional[Path] = None) -> Dict:
                 cover = cover_zip_cand
 
         if cover and cover_output:
-            Path(cover_output).parent.mkdir(parents=True, exist_ok=True)
-            Path(cover_output).write_bytes(zf.read(cover))
+            try:
+                if cover in zf.namelist():
+                    Path(cover_output).parent.mkdir(parents=True, exist_ok=True)
+                    Path(cover_output).write_bytes(zf.read(cover))
+                else:
+                    # Case-insensitive / unquoted basename fallback
+                    match = next((n for n in zf.namelist() if n.lower() == cover.lower() or Path(n).name.lower() == Path(cover).name.lower()), None)
+                    if match:
+                        Path(cover_output).parent.mkdir(parents=True, exist_ok=True)
+                        Path(cover_output).write_bytes(zf.read(match))
+            except Exception as exc:
+                print(f"[Warning] Resilient cover extraction caught error for '{cover}': {exc}", file=sys.stderr)
     if not chapters:
         raise ValueError("EPUB spine contains no textual chapters")
     chapter_summaries = extract_chapter_summaries_from_epub(epub_path)
