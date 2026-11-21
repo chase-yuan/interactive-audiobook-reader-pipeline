@@ -205,13 +205,50 @@ def setup_book_directory(
 
     # Extract cover image if available
     cover_path = book_dir / "cover.jpg"
-    if not cover_path.exists() and cover_member and epub_path.exists():
-        try:
-            with zipfile.ZipFile(epub_path, "r") as zf:
-                if cover_member in zf.namelist():
-                    cover_path.write_bytes(zf.read(cover_member))
-        except Exception as exc:
-            print(f"[Warning] Failed to extract cover '{cover_member}': {exc}", file=sys.stderr)
+    if not cover_path.exists() and epub_path.exists():
+        raw_cover_bytes = None
+        if cover_member:
+            try:
+                with zipfile.ZipFile(epub_path, "r") as zf:
+                    if cover_member in zf.namelist():
+                        raw_cover_bytes = zf.read(cover_member)
+            except Exception as exc:
+                print(f"[Warning] Failed to extract cover '{cover_member}': {exc}", file=sys.stderr)
+
+        if not raw_cover_bytes:
+            try:
+                with zipfile.ZipFile(epub_path, "r") as zf:
+                    cand = next((n for n in zf.namelist() if "cover" in Path(n).stem.lower() and Path(n).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}), None)
+                    if cand:
+                        raw_cover_bytes = zf.read(cand)
+            except Exception:
+                pass
+
+        if raw_cover_bytes:
+            try:
+                import io
+                from PIL import Image
+                with Image.open(io.BytesIO(raw_cover_bytes)) as im:
+                    im.convert("RGB").save(cover_path, "JPEG", quality=92)
+            except Exception:
+                cover_path.write_bytes(raw_cover_bytes)
+
+        # External asset fallback: search parent project directories for cover images
+        if not cover_path.exists():
+            search_dirs = [epub_path.parent, epub_path.parent / "images", epub_path.parent.parent / "images"]
+            for sdir in search_dirs:
+                if not sdir.is_dir():
+                    continue
+                cands = [sdir / "cover.jpg", sdir / "cover.png", sdir / "cover_en.png", sdir / "cover_cn.png"] + list(sdir.glob("*cover*.*"))
+                found_cand = next((c for c in cands if c.is_file() and c.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}), None)
+                if found_cand:
+                    try:
+                        from PIL import Image
+                        with Image.open(found_cand) as im:
+                            im.convert("RGB").save(cover_path, "JPEG", quality=92)
+                        break
+                    except Exception:
+                        pass
 
     # Write audio_content_profile.json (preserving existing author_audio_expansions if present)
     profile_path = book_dir / "audio_content_profile.json"
