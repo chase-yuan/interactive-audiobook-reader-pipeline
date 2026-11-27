@@ -3331,11 +3331,8 @@ scheduleMainDockHide();
     # writing JavaScript to the generated document.
     html_tail = html_tail.replace("{{", "{").replace("}}", "}")
     full_html = html_head + html_tail
-    try:
-        from build_prototype import inject_typing_mode_to_html
-        full_html = inject_typing_mode_to_html(full_html, remote_passkey_gate=False)
-    except Exception:
-        pass
+    from build_prototype import inject_typing_mode_to_html
+    full_html = inject_typing_mode_to_html(full_html, remote_passkey_gate=False)
     atomic_write_text(output_html_path, full_html)
         
     print(f"Master multi-chapter interactive reader successfully compiled -> {output_html_path}")

@@ -866,12 +866,12 @@ def build_and_verify_reader(
         book_id=slug_id,
     )
 
-    try:
-        from apply_book_typing import apply_typing_to_book
-        apply_typing_to_book(str(out_html))
-        print(f"[Stage 5.5] Automatically verified interactive shadow typing engine in {out_html.name}", flush=True)
-    except Exception as e:
-        print(f"[Stage 5.5 Warning] Could not verify typing mode in master reader: {e}", flush=True)
+    stale_bak = Path(str(out_html) + ".bak")
+    if stale_bak.exists():
+        stale_bak.unlink()
+    from apply_book_typing import apply_typing_to_book
+    apply_typing_to_book(str(out_html))
+    print(f"[Stage 5.5] Automatically verified interactive shadow typing engine in {out_html.name}", flush=True)
 
     print(f"\n=== [Stage 6: Static Smoke Check & Audio Probes] ===", flush=True)
     smoke = smoke_check_html(out_html, expected_chapters=len(chapters_meta))
