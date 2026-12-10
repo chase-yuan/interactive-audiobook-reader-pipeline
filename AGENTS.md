@@ -15,6 +15,12 @@
 > - 本地生成 HTML 阅读器并通过质检门禁仅为**阶段性检查点（Checkpoint）**，绝不是最终交付！
 > - 流水线必须一站式自动执行生产发布：音频同步 R2 CDN ➔ 章节切片 ➔ 黄金母本密封 ➔ 双源目录同步 ➔ Git 推送生产环境 ➔ 边缘节点校验 ➔ 输出卡密。
 > - 严禁在本地 HTML 编译通过后停步等待用户二次提醒上架！
+>
+> **Dual Interactive Capabilities Invariant (双交互核心不变量 · 零遗漏铁律)**:
+> - 所有阅读器（无论本地母本还是生产发布切片）必须**全自动默认装配以下双交互能力**，严禁漏装或需用户二次提醒补齐：
+>   1. **交互式影子跟打练习引擎 (Interactive Shadow Typing · 快捷键 `K`)**：Monkeytype 原生机械键盘音效包、实时 HUD 速率/准确率流速指示、隐藏式键盘监听、绝对防抖动 CLS=0 盒模型。
+>   2. **单句沉浸专注舱画中画迷你窗 (Focus PiP · 快捷键 `M`)**：专注舱底栏专属 PiP 控制按键与 3 级自适应降级画中画小窗引擎。
+>   3. **移动端触控静默净化 (Mobile Eradication)**：移动端/触屏环境（≤ 768px 或 coarse pointer）默认优雅隐藏打字与小窗，杜绝移动端按键拥挤或误触。
 
 ---
 
@@ -88,6 +94,23 @@
    - 严禁将处理拆解为“先跑这几个章节的脚本 -> 停下来汇报 -> 等用户命令 -> 再跑对齐 -> 停下来汇报 -> 再上架”。
    - 必须通过统一协调入口（如 `pipeline.py` 或统一编排脚本）全自动连续流转：
      `抽取/对齐 ➔ 语言学解析 ➔ 校验门禁 ➔ 切片构建 ➔ R2同步 ➔ 生产部署 ➔ 边缘验证 ➔ 输出卡密`。
+
+---
+
+## 5. Cloud-First Compute & Content Integrity Invariants
+
+1. **CF1 (Cloud-First Acoustic Extraction — Zero Unnecessary Local GPU Heat)**:
+   - **ALWAYS** check `cloud_acoustic_engine.resolve_groq_api_keys()` first before running any Whisper transcription or forced alignment.
+   - When Groq API keys are present (`~/.config/groq/keys.json`, `~/.config/groq/key`, `~/.gemini/groq_key`, or `GROQ_API_KEY`), **MUST** use `cloud_acoustic_engine.run_groq_acoustic_extraction` / `transcribe_chapters_parallel_groq` (~335× real-time, zero local GPU heat).
+   - **NEVER** invoke local Apple Silicon MLX Whisper (`run_mlx_acoustic_extraction`) for multi-chapter jobs unless cloud keys are unavailable/exhausted or the user explicitly requests offline local execution.
+
+2. **CQ1 (Zero-Trust Content & Alignment Quality Gate)**:
+   - Structural/hash PASS is never sufficient for release. Every compiled reader must pass `quality_gate.check_content_and_alignment_integrity()` with **0 errors**:
+     - `dup_numbering == 0` (no `1. 1.` / `2. 2. 2.` in Chinese translations)
+     - `consecutive_dup_zh == 0` (no copy-pasted identical translation across consecutive different English sentences)
+     - `broken_ocr_hyphens == 0` (no broken line-wrap hyphens like `pref- erentially`)
+     - `en_zh_ratio_outliers == 0` (no extreme short-EN / giant-ZH mismatches)
+     - `uniform_timing_chapters == 0` (no synthetic uniform 0.0s-gap character-interpolated word timings; must use real acoustic forced alignment)
 
 
 

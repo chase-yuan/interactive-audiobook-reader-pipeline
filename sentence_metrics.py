@@ -227,14 +227,20 @@ def scan_all_audible_library(audible_root: Path, top_n: int = 3):
         profile, _ = scan_book_dir(bd)
         # If no json directly in bd, try matching in Sentence Analysis
         if profile["total"] == 0:
-            obsidian_dir = Path("/Users/lindy/Vault/MyObsidian/English/Sentence Analysis")
+            obsidian_dir = Path(os.environ.get("OBSIDIAN_SENTENCE_ANALYSIS_DIR", Path.home() / "Vault" / "MyObsidian" / "English" / "Sentence Analysis"))
             # fuzzy match
-            matched = [od for od in obsidian_dir.iterdir() if od.is_dir() and bd.name.lower() in od.name.lower().replace(" ", "-")]
+            if obsidian_dir.is_dir():
+                matched = [od for od in obsidian_dir.iterdir() if od.is_dir() and bd.name.lower() in od.name.lower().replace(" ", "-")]
+            else:
+                matched = []
             if matched:
                 profile, _ = scan_book_dir(matched[0])
             else:
-                audiobook_dir = Path("/Users/lindy/Vault/audiobook")
-                matched_ab = [ad for ad in audiobook_dir.iterdir() if ad.is_dir() and bd.name.lower() in ad.name.lower().replace(" ", "-")]
+                audiobook_dir = Path(os.environ.get("AUDIOBOOK_DIR", Path.home() / "Vault" / "audiobook"))
+                if audiobook_dir.is_dir():
+                    matched_ab = [ad for ad in audiobook_dir.iterdir() if ad.is_dir() and bd.name.lower() in ad.name.lower().replace(" ", "-")]
+                else:
+                    matched_ab = []
                 if matched_ab:
                     profile, _ = scan_book_dir(matched_ab[0])
 
@@ -268,7 +274,8 @@ def main():
     args = parser.parse_args()
 
     if args.all_audible:
-        scan_all_audible_library(Path("/Users/lindy/Vault/Audible"), top_n=args.top)
+        audible_root = Path(os.environ.get("AUDIBLE_LIBRARY_DIR", Path.home() / "Vault" / "Audible"))
+        scan_all_audible_library(audible_root, top_n=args.top)
         return
 
     target_dir = Path(args.book_dir or ".")

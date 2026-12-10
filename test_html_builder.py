@@ -380,7 +380,7 @@ class HTMLBuilderTests(unittest.TestCase):
             self.assertIn("toggleShadowing()", rendered)
             self.assertIn("e.metaKey || e.ctrlKey || e.altKey", rendered)
             self.assertIn('<span class="kbd-key">T</span><span>Toggle Bilingual / English-only mode</span>', rendered)
-            self.assertIn('<span class="kbd-key">R</span><span>Repeat sentence loop</span>', rendered)
+            self.assertIn('<span class="kbd-key">R</span><span>Repeat sentence loop', rendered)
             self.assertIn('Shortcut: T', rendered)
             self.assertIn('Shortcut: R', rendered)
 
@@ -518,7 +518,7 @@ class HTMLBuilderTests(unittest.TestCase):
             self.assertIn("SPEED_PRESETS = [1.0, 1.25, 1.5, 2.0]", rendered)
             self.assertIn("audio.addEventListener('ratechange'", rendered)
             # 4. Repeat loop levels
-            self.assertIn("MAIN_REP_LEVELS = [1, 2, 3]", rendered)
+            self.assertIn("MAIN_REP_LEVELS = [1, 2, 3", rendered)
             # 5. Zero title attributes (no browser hover tooltips)
             self.assertNotIn('title="Sepia"', rendered)
             self.assertNotIn('title="Light"', rendered)

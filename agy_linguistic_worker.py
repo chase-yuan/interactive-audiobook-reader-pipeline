@@ -152,13 +152,30 @@ def verify_analysis(data: Any, canonical_data: list[dict]) -> None:
     output_ids = [item.get("id") for item in data]
     if output_ids != canonical_ids:
         raise RuntimeError("analysis output IDs/order differ from canonical input")
+    prev_trans = ""
+    prev_text = ""
     for item, source in zip(data, canonical_data):
         item_id = item.get("id")
-        if item.get("text") != source.get("text"):
+        src_text = source.get("text")
+        if item.get("text") != src_text:
             raise RuntimeError(f"text mismatch for record {item_id}")
         trans = item.get("trans")
         if not isinstance(trans, str) or not trans.strip():
             raise RuntimeError(f"missing or empty translation for record {item_id}")
+        # Idempotently collapse LLM duplicate enumeration prefixes (e.g. '1. 1. ' / '2. 2. 2. ')
+        cleaned_trans = re.sub(r'(\b\d+\.\s*)(?:\1)+', r'\1', trans.strip())
+        if cleaned_trans != trans:
+            item["trans"] = cleaned_trans
+            trans = cleaned_trans
+        # Reject copy-pasted identical translations across consecutive different English sentences
+        if len(trans) >= 12 and trans == prev_trans and src_text and src_text != prev_text:
+            raise RuntimeError(f"duplicate translation copy-pasted from previous sentence at {item_id}")
+        # Reject extreme EN-vs-ZH length ratio (e.g. 5 English words mapped to a 235-char paragraph)
+        n_words = len((src_text or "").split())
+        if n_words >= 3 and len(trans) > max(90, n_words * 11):
+            raise RuntimeError(f"extreme EN/ZH length mismatch at {item_id} ({n_words} words -> {len(trans)} chars)")
+        prev_trans = trans
+        prev_text = src_text or ""
         vocab = item.get("vocab")
         if not isinstance(vocab, list):
             raise RuntimeError(f"vocab must be a list for record {item_id}")
@@ -225,7 +242,7 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
     prompt = build_batch_prompt(base_prompt, batch, batch_idx, total_batches)
     last_error = ""
 
-    default_model = os.getenv("READER_AGY_MODEL", "gemini-3.8-flash-high")
+    default_model = os.getenv("READER_AGY_MODEL", "gemini-3.8-flash-low")
     env_fallbacks = os.getenv("READER_AGY_FALLBACK_MODELS", "").strip()
     if env_fallbacks:
         fallback_models = [m.strip() for m in env_fallbacks.split(",") if m.strip()]
@@ -233,6 +250,11 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
             fallback_models.insert(0, default_model)
     else:
         fallback_models = [default_model]
+        for cand in ("gemini-3.8-flash-low", "gemini-4-neon-low", "gemini-3.8-flash-medium"):
+            if cand not in fallback_models:
+                fallback_models.append(cand)
+        if os.getenv("DEEPSEEK_API_KEY") and "deepseek" not in fallback_models:
+            fallback_models.append("deepseek")
 
     print_timeout = f"{max(int(timeout), 30)}s" if timeout < 120 else f"{int(timeout // 60)}m"
     if timeout % 60 != 0 and timeout >= 120:
@@ -248,6 +270,8 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
             if model_name == "deepseek":
                 raw_output = _call_deepseek_batch(prompt, timeout=timeout)
             else:
+                if len(prompt) > 32768:
+                    sys.stderr.write(f"⚠️ [AGY_WORKER] Warning: Batch {batch_idx + 1} prompt payload size ({len(prompt)} chars) nears argv limit.\n")
                 completed = subprocess.run(
                     base_cmd + ["--output-format", "text", "--print-timeout", print_timeout, "--print", prompt],
                     cwd=str(cwd),
@@ -324,8 +348,8 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
             verify_analysis(ordered_batch, batch)
             try:
                 atomic_write_json(cache_file, ordered_batch)
-            except Exception:
-                pass
+            except Exception as write_err:
+                sys.stderr.write(f"⚠️ [AGY_WORKER] Warning: Failed to persist batch cache {cache_file.name}: {write_err}\n")
             return ordered_batch
         except subprocess.TimeoutExpired:
             last_error = f"agy timed out after {timeout}s on batch {batch_idx + 1} (model {model_name})"

@@ -7,11 +7,15 @@ import logging
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
 sound_samples_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'outputs', 'sound_samples.json')
-if os.path.exists(sound_samples_file):
-    with open(sound_samples_file, 'r', encoding='utf-8') as sf:
-        sound_samples_json = sf.read()
-else:
-    sound_samples_json = "{}"
+if not os.path.exists(sound_samples_file):
+    raise FileNotFoundError(
+        f"Required Monkeytype mechanical keyboard sound pack missing: {sound_samples_file}. "
+        "Refusing to build silent typing engine."
+    )
+with open(sound_samples_file, 'r', encoding='utf-8') as sf:
+    sound_samples_json = sf.read()
+if len(sound_samples_json.strip()) < 1000:
+    raise ValueError(f"sound_samples.json is unexpectedly empty/corrupt ({len(sound_samples_json)} bytes).")
 
 proto_code = f"""
 <!-- PROTOTYPE V15: Big-Tech Global Declarative Projection, Studio Mechanical Audio, Zero Visual Pollution -->
@@ -2343,8 +2347,26 @@ replacement_shortcuts = """    <div class="shortcuts-table">
       <div class="shortcut-item"><span class="kbd-key">Esc</span><span>Exit Typing Mode</span></div>
     </div>"""
 
+def strip_existing_typing_mode(content: str) -> str:
+    """Remove any previously injected typingModeBtn and PROTOTYPE typing engine blocks for strict idempotency."""
+    content = re.sub(
+        r'\s*<button\b[^>]*id="typingModeBtn"[^>]*>.*?</button>',
+        '',
+        content,
+        flags=re.DOTALL,
+    )
+    content = re.sub(
+        r'\n?<!-- PROTOTYPE V\d+[^>]*-->.*?</script>\s*',
+        '',
+        content,
+        flags=re.DOTALL,
+    )
+    return content
+
+
 def inject_typing_mode_to_html(content: str, *, remote_passkey_gate: bool = False) -> str:
-    """Inject the complete interactive typing practice engine into an existing reader HTML."""
+    """Inject the complete interactive typing practice engine into an existing reader HTML (strictly idempotent)."""
+    content = strip_existing_typing_mode(content)
     if remote_passkey_gate:
         content = safe_replace("passkey_gate", content, '../../assets/js/passkey-gate.js', 'https://audiblelibrary.online/assets/js/passkey-gate.js')
 

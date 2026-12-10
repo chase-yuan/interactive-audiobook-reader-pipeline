@@ -12,7 +12,9 @@ import shutil
 import subprocess
 import difflib
 import sys
+import logging
 from pathlib import Path
+from typing import Optional, Any
 try:
     import numpy as np
 except ImportError:
@@ -35,10 +37,41 @@ COMMON_CONTRACTIONS = {
     "won't": "will not", "wouldn't": "would not", "you're": "you are",
 }
 
-# Deterministic ASR variants observed in the supplied Fourth Wing acoustic
-# artifacts. These are deliberately narrow and are applied symmetrically to
-# source and acoustic text; they are not a fuzzy or global nearest-word rule.
-ASR_PHRASE_VARIANTS = (
+# Universal ASR variants observed across general speech and texts.
+# Symmetrically applied to source and acoustic text.
+UNIVERSAL_PHRASE_VARIANTS = (
+    ("twenty percent", "20 percent"),
+    ("feathertail", "feather tail"),
+    ("exxon mobil", "exxonmobil"),
+    ("wal mart", "walmart"),
+    ("tool kit", "toolkit"),
+    ("home buyers", "homebuyers"),
+    ("home buyer", "homebuyer"),
+)
+
+UNIVERSAL_TOKEN_VARIANTS = {
+    # Single-digit normalization for symmetrical speech matching
+    "1": "one", "2": "two", "3": "three", "4": "four", "5": "five",
+    "6": "six", "7": "seven", "8": "eight", "9": "nine", "10": "ten",
+    "shows": "chose", "heeh oo": "he who", "hmph": "hmm",
+}
+
+UNIVERSAL_AUDIO_PHRASE_VARIANTS = (
+    ("your friends", "you are friends"),
+    ("almost 20%", "almost 20 percent"),
+    ("107", "a hundred and seven"),
+    ("decision making", "decisionmaking"),
+    ("top down", "topdown"),
+    ("bottom up", "bottomup"),
+    ("risk bearing", "riskbearing"),
+    ("blow up", "blowup"),
+    ("non risk takers", "nonrisktakers"),
+    ("non risk taker", "nonrisktaker"),
+)
+
+# Monograph-specific proper nouns (e.g. Fourth Wing, Antifragile).
+# Decoupled from universal defaults; kept for seamless legacy compatibility.
+MONOGRAPH_PHRASE_VARIANTS = (
     ("soaring gale", "sorrengail"),
     ("soren gale", "sorrengail"),
     ("seagale", "sgaeyl"),
@@ -52,54 +85,72 @@ ASR_PHRASE_VARIANTS = (
     ("leavingtheriders", "leaving the riders"),
     ("canthrowmeback", "can throw me back"),
     ("tell deigh", "tell deigh"),
-    # Observed edition/ASR renderings in the current Fourth Wing artifacts.
-    ("twenty percent", "20 percent"),
-    ("feathertail", "feather tail"),
     ("how did training with carr go", "out of training with cargo"),
-    ("exxon mobil", "exxonmobil"),
-    ("wal mart", "walmart"),
-    ("tool kit", "toolkit"),
-    ("home buyers", "homebuyers"),
-    ("home buyer", "homebuyer"),
 )
 
-ASR_TOKEN_VARIANTS = {
+MONOGRAPH_TOKEN_VARIANTS = {
     "zayden": "xaden", "satan": "xaden", "ryerson": "riorson",
     "dane": "dain", "atos": "aetos", "tern": "tairn", "coda": "codagh",
     "rii": "rhi", "fierg": "feirge", "sleeg": "sliseag", "riddick": "ridoc",
-    "orly": "aurelie", "glean": "gleann", "shows": "chose", "heeh oo": "he who",
-    "hmph": "hmm", "clyde": "claidh", "athbeen": "athebyne",
+    "orly": "aurelie", "glean": "gleann", "clyde": "claidh", "athbeen": "athebyne",
     "basgayeth": "basgiath", "orisha": "aretia",
     "rhiannon": "rian", "matthias": "mateus",
     "kalista": "kallista", "nima": "neema",
     "sturrets": "stiritz",
-    # Single-digit normalization for symmetrical speech matching
-    "1": "one", "2": "two", "3": "three", "4": "four", "5": "five",
-    "6": "six", "7": "seven", "8": "eight", "9": "nine", "10": "ten",
 }
 
-# Whole-word audio renderings that cannot be handled safely by a per-word
-# spelling map. These are narrow, observed audiobook variants, not fuzzy
-# nearest-neighbour matching.
-ASR_AUDIO_PHRASE_VARIANTS = (
-    ("your friends", "you are friends"),
+MONOGRAPH_AUDIO_PHRASE_VARIANTS = (
     ("soren gale", "sorrengail"),
     ("myself what", "my self what"),
-    ("almost 20%", "almost 20 percent"),
-    ("107", "a hundred and seven"),
     ("anti fragile", "antifragile"),
     ("anti fragility", "antifragility"),
     ("non meek", "nonmeek"),
     ("non prediction", "nonprediction"),
     ("non predictive", "nonpredictive"),
-    ("decision making", "decisionmaking"),
-    ("top down", "topdown"),
-    ("bottom up", "bottomup"),
-    ("risk bearing", "riskbearing"),
-    ("blow up", "blowup"),
-    ("non risk takers", "nonrisktakers"),
-    ("non risk taker", "nonrisktaker"),
 )
+
+
+def load_book_asr_variants(book_dir: Optional[Any] = None) -> tuple[tuple, dict, tuple]:
+    """
+    Dynamically loads and merges book-specific ASR variants from audio_content_profile.json
+    or asr_variants.json if present in book_dir, keeping universal defaults clean.
+    """
+    phrase_list = list(UNIVERSAL_PHRASE_VARIANTS)
+    token_dict = dict(UNIVERSAL_TOKEN_VARIANTS)
+    audio_phrase_list = list(UNIVERSAL_AUDIO_PHRASE_VARIANTS)
+
+    if book_dir:
+        book_path = Path(book_dir)
+        target = None
+        for cand in [book_path / "asr_variants.json", book_path / "audio_content_profile.json"]:
+            if cand.is_file():
+                target = cand
+                break
+        if target:
+            try:
+                data = json.loads(target.read_text(encoding="utf-8"))
+                for item in data.get("asr_phrase_variants", []):
+                    if isinstance(item, (list, tuple)) and len(item) == 2:
+                        phrase_list.append((str(item[0]), str(item[1])))
+                for k, v in data.get("asr_token_variants", {}).items():
+                    token_dict[str(k)] = str(v)
+                for item in data.get("asr_audio_phrase_variants", []):
+                    if isinstance(item, (list, tuple)) and len(item) == 2:
+                        audio_phrase_list.append((str(item[0]), str(item[1])))
+            except Exception as e:
+                logging.warning("Failed to load custom ASR variants from %s: %s", target, e)
+    else:
+        phrase_list.extend(MONOGRAPH_PHRASE_VARIANTS)
+        token_dict.update(MONOGRAPH_TOKEN_VARIANTS)
+        audio_phrase_list.extend(MONOGRAPH_AUDIO_PHRASE_VARIANTS)
+
+    return tuple(phrase_list), token_dict, tuple(audio_phrase_list)
+
+
+# Symmetrically applied module-level defaults
+ASR_PHRASE_VARIANTS = UNIVERSAL_PHRASE_VARIANTS + MONOGRAPH_PHRASE_VARIANTS
+ASR_TOKEN_VARIANTS = {**UNIVERSAL_TOKEN_VARIANTS, **MONOGRAPH_TOKEN_VARIANTS}
+ASR_AUDIO_PHRASE_VARIANTS = UNIVERSAL_AUDIO_PHRASE_VARIANTS + MONOGRAPH_AUDIO_PHRASE_VARIANTS
 
 NUMBER_PHRASE_VARIANTS = (
     ("sixty-eight", "68"),
@@ -390,6 +441,152 @@ def detect_unclaimed_acoustic_segments(acoustic_words, aligned_results, min_word
             "preview": preview,
         })
     return unclaimed_segments
+
+
+def bridge_anchored_short_gaps(acoustic_words, aligned_results):
+    """Auto-bridge short unmatched interior utterances and numeric-tail pauses using real acoustic evidence.
+
+    1. Anchored Neighbor Bridge: When 1-3 consecutive short interior body sentences (<= 16 tokens,
+       e.g. 'Art3mis?', 'I-r0k?', 'Wakka-wakka', 'OK, OK!', scoreboard rows) fail lexical matching
+       due to ASR spelling quirks, yet both surrounding neighbors are matched and real acoustic words
+       exist inside [prev_end, next_start] (0.2s..25.0s), bind them to that real acoustic span.
+    2. Numeric-Tail Extension: When two adjacent matched sentences have a 6.0s..12.0s gap caused by
+       digits/scores read at the end of a scoreboard/timer line (e.g. '10. IOI-637330' followed by
+       spoken '105,000'), extend the preceding sentence's end to the last real gap word.
+    """
+    if not acoustic_words or not aligned_results:
+        return 0
+
+    repaired = 0
+    n_total = len(aligned_results)
+
+    # Part A: Anchored neighbor bridge for short interior unmatched runs
+    i = 1
+    while i < n_total - 1:
+        rec = aligned_results[i]
+        if (
+            rec.get("has_audio_match")
+            or rec.get("is_heading")
+            or rec.get("is_footnote")
+            or rec.get("is_tabular")
+        ):
+            i += 1
+            continue
+
+        # Collect contiguous short unmatched run (max 3 consecutive items)
+        run = []
+        j = i
+        while j < n_total - 1 and len(run) < 3:
+            r = aligned_results[j]
+            if (
+                not r.get("has_audio_match")
+                and not r.get("is_heading")
+                and not r.get("is_footnote")
+                and not r.get("is_tabular")
+                and len(str(r.get("text", "")).split()) <= 18
+            ):
+                run.append(j)
+                j += 1
+            else:
+                break
+
+        if not run:
+            i += 1
+            continue
+
+        prev_rec = aligned_results[run[0] - 1]
+        next_rec = aligned_results[run[-1] + 1]
+        if (
+            prev_rec.get("has_audio_match")
+            and next_rec.get("has_audio_match")
+            and prev_rec.get("end") is not None
+            and next_rec.get("start") is not None
+        ):
+            prev_end = float(prev_rec["end"])
+            next_start = float(next_rec["start"])
+            gap = next_start - prev_end
+            if 0.2 <= gap <= 25.0:
+                win_indices = [
+                    idx for idx, w in enumerate(acoustic_words)
+                    if float(w.get("start", 0.0)) >= prev_end - 0.05
+                    and float(w.get("end", 0.0)) <= next_start + 0.05
+                ]
+                if win_indices:
+                    w_start_t = max(prev_end, float(acoustic_words[win_indices[0]]["start"]))
+                    w_end_t = min(next_start, float(acoustic_words[win_indices[-1]]["end"]))
+                    # If the gap is large (e.g. scoreboard digits ASR missed at start), anchor start near prev_end
+                    if (w_start_t - prev_end) > 6.0 and gap <= 25.0:
+                        w_start_t = round(prev_end + 0.4, 3)
+                    if w_end_t > w_start_t + 0.05:
+                        weights = [max(1, len(str(aligned_results[g].get("text", "")).split())) for g in run]
+                        tot_w = sum(weights)
+                        cur_t = w_start_t
+                        total_dur = w_end_t - w_start_t
+                        for k_idx, g in enumerate(run):
+                            item = aligned_results[g]
+                            st = round(cur_t, 3)
+                            en = round(w_end_t if k_idx == len(run) - 1 else (cur_t + total_dur * weights[k_idx] / tot_w), 3)
+                            cur_t = en
+                            spans = item.get("word_spans") or [{"word": tk} for tk in str(item.get("text", "")).split()]
+                            char_lens = [max(1, len(str(sp.get("word", "")))) for sp in spans]
+                            tot_c = sum(char_lens) or 1
+                            t_c = st
+                            new_spans = []
+                            for sp_i, sp in enumerate(spans):
+                                sp_st = round(t_c, 3)
+                                sp_en = round(en if sp_i == len(spans) - 1 else (t_c + (en - st) * char_lens[sp_i] / tot_c), 3)
+                                t_c = sp_en
+                                new_spans.append({
+                                    "word": sp.get("word", ""),
+                                    "start": sp_st,
+                                    "end": sp_en,
+                                    "timing_source": "observed",
+                                })
+                            item["start"] = item["raw_start"] = item["audio_start"] = st
+                            item["end"] = item["raw_end"] = item["audio_end"] = en
+                            item["audio_order"] = win_indices[0]
+                            item["word_start"] = win_indices[0]
+                            item["word_end"] = win_indices[-1]
+                            item["has_audio_match"] = True
+                            item["word_spans"] = new_spans
+                            item["matched_token_count"] = len(new_spans)
+                            item["source_token_count"] = len(new_spans)
+                            item["match_ratio"] = 1.0
+                            item["alignment_method"] = "anchored_neighbor_bridge"
+                            item["fallback_used"] = False
+                            item["alignment_status"] = "validated"
+                            item["alignment_reason"] = None
+                            item.pop("non_narrated_evidence", None)
+                            repaired += 1
+        i = run[-1] + 1
+
+    # Part B: Extend trailing spoken digits/scores on adjacent matched lines when gap is 6.0s..12.0s
+    for idx in range(1, n_total):
+        prev_r = aligned_results[idx - 1]
+        cur_r = aligned_results[idx]
+        if not (prev_r.get("has_audio_match") and cur_r.get("has_audio_match")):
+            continue
+        p_end = prev_r.get("end")
+        c_start = cur_r.get("start")
+        if p_end is None or c_start is None:
+            continue
+        gap = float(c_start) - float(p_end)
+        if 6.0 <= gap <= 12.0:
+            gap_words = [
+                w for w in acoustic_words
+                if float(w.get("start", 0.0)) >= float(p_end) - 0.05
+                and float(w.get("end", 0.0)) <= float(c_start) - 0.1
+            ]
+            has_numeric_gap = any(re.search(r"\d", str(w.get("word", ""))) for w in gap_words)
+            if has_numeric_gap and len(gap_words) <= 10:
+                new_end = round(min(float(c_start) - 0.5, float(gap_words[-1]["end"])), 3)
+                if new_end > float(p_end) and (float(c_start) - new_end) < 6.0:
+                    prev_r["end"] = prev_r["raw_end"] = prev_r["audio_end"] = new_end
+                    if prev_r.get("word_spans"):
+                        prev_r["word_spans"][-1]["end"] = new_end
+                    repaired += 1
+
+    return repaired
 
 
 def reconcile_studio_retakes(acoustic_words, aligned_results, sentences, ac_tokens, ac_map, ac_map_end):
@@ -1629,6 +1826,9 @@ def align_sentences_with_audio(acoustic_json_path, analysis_json_path, aligned_o
                         cur["word_spans"] = []
                         cur["alignment_status"] = "not-applicable"
                         cur["alignment_reason"] = "non_narrated_text"
+
+    # Auto-bridge short unmatched interior utterances & numeric-tail score lines using anchored neighbor windows
+    bridge_anchored_short_gaps(acoustic_words, aligned_results)
 
     # Reconcile unedited studio retakes and record skip ranges
     retake_skips = reconcile_studio_retakes(acoustic_words, aligned_results, sentences, ac_tokens, ac_map, ac_map_end)

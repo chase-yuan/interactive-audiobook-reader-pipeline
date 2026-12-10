@@ -19,10 +19,12 @@ ABBR_TITLES = [
 ]
 
 def strip_footnote_residues(text: str) -> str:
-    """Strip academic footnote / endnote citation residues from extracted text.
+    """Strip academic footnote / endnote citation residues and OCR line-wrap artifacts.
     
     1. Curly-brace references e.g. {7}, {8}, {114}, {x}, {viii}
     2. Attached bracket footnote citations e.g. 'word[1]', 'end.[23]'
+    3. Broken PDF/OCR line-wrap hyphens e.g. 'pref- erentially' -> 'preferentially'
+    4. Stray spaces before punctuation e.g. 'Homo sapiens ,' -> 'Homo sapiens,'
     """
     if not text:
         return ""
@@ -30,6 +32,15 @@ def strip_footnote_residues(text: str) -> str:
     text = re.sub(r'\{[a-zA-Z0-9ivxlcdm]+\}', '', text)
     # Strip bracket footnote numbers attached to words or punctuation: e.g. word[1], 'sentence.[23]'
     text = re.sub(r'(?<=[a-zA-Z0-9\.,!?;:\'\"”’])\[[0-9]+\]', '', text)
+    # Heal PDF/OCR line-wrap hyphens (e.g. 'pref- erentially', 'Command- ments') while preserving suspended compounds ('self- and')
+    _COMPOUND_CONNECTORS = {"and", "or", "to", "of", "in", "on", "for", "with", "as", "by", "at"}
+    text = re.sub(
+        r'\b([a-zA-Z]{3,})-\s+([a-z]{2,})\b',
+        lambda m: m.group(0) if m.group(2) in _COMPOUND_CONNECTORS else f"{m.group(1)}{m.group(2)}",
+        text,
+    )
+    # Remove stray space before comma/semicolon/colon (e.g. 'Homo sapiens ,')
+    text = re.sub(r'\s+([,;:])', r'\1', text)
     # Collapse multiple spaces
     text = re.sub(r'[ \t]+', ' ', text)
     return text.strip()
@@ -75,8 +86,8 @@ def split_into_atomic_sentences(text: str, footnote_map: dict[str, str] | None =
     # 5. Protect a.m./p.m. ONLY when inside a sentence (not followed by a capital letter / abbreviation placeholder)
     protected = re.sub(r"\b(a\.m|p\.m)\.(?!\s+(?:[\"\'“‘\(]?[A-Z0-9]|__ABBR_))", r"__\1_DOT__", protected, flags=re.IGNORECASE)
 
-    # Split pattern for terminal punctuation + quotes/parens + space + (capital OR abbreviation placeholder)
-    pattern = re.compile(r"((?:__ATTACH_NOTE_[\w-]+__\s*)?[.!?]+[\"\'”’\)]*(?:\s*__ATTACH_NOTE_[\w-]+__)?)\s+(?=[\"\'“‘\(]?(?:[A-Z0-9]|__ABBR_))")
+    # Split pattern for terminal punctuation + quotes/parens/footnote asterisks + space + (capital OR abbreviation placeholder)
+    pattern = re.compile(r"((?:__ATTACH_NOTE_[\w-]+__\s*)?[.!?]+[\"\'”’\)\*]*(?:\s*__ATTACH_NOTE_[\w-]+__)?)\s+(?=[\"\'“‘\(]?(?:[A-Z0-9]|__ABBR_))")
     tokens = pattern.split(protected)
     sentences = []
 

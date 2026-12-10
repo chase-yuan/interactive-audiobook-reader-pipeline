@@ -16,9 +16,10 @@ import re
 import json
 import unittest
 import argparse
+import tempfile
 from pathlib import Path
 
-DEFAULT_AUDIBLE_DIR = Path("/Users/lindy/Vault/Audible")
+DEFAULT_AUDIBLE_DIR = Path(os.environ.get("AUDIBLE_LIBRARY_DIR", Path.home() / "Vault" / "Audible"))
 
 LEADING_THRESHOLD_NORMAL = 4.5  # Seconds allowed before chapter narration starts
 LEADING_THRESHOLD_CH1 = 30.0    # Seconds allowed for ch1 publisher intro
@@ -218,14 +219,11 @@ class TestAcousticContinuityGate(unittest.TestCase):
             <span class="sentence-unit" id="c2-s-2" data-start="5.00" data-end="9.10"></span>
         </section>
         """
-        tmp_file = Path("/tmp/test_clean.html")
-        tmp_file.write_text(html, encoding="utf-8")
-        try:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_file = Path(td) / "test_clean.html"
+            tmp_file.write_text(html, encoding="utf-8")
             defects = audit_chapter_html(tmp_file)
             self.assertEqual(len(defects), 0)
-        finally:
-            if tmp_file.exists():
-                tmp_file.unlink()
 
     def test_leading_void_detected_in_non_ch1(self):
         html = """
@@ -233,16 +231,13 @@ class TestAcousticContinuityGate(unittest.TestCase):
             <span class="sentence-unit" id="c2-s-1" data-start="12.50" data-end="16.00"></span>
         </section>
         """
-        tmp_file = Path("/tmp/test_leading.html")
-        tmp_file.write_text(html, encoding="utf-8")
-        try:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_file = Path(td) / "test_leading.html"
+            tmp_file.write_text(html, encoding="utf-8")
             defects = audit_chapter_html(tmp_file)
             self.assertEqual(len(defects), 1)
             self.assertEqual(defects[0]["type"], "LEADING_VOID")
             self.assertEqual(defects[0]["severity"], "CRITICAL")
-        finally:
-            if tmp_file.exists():
-                tmp_file.unlink()
 
     def test_inter_sentence_excessive_gap_detected(self):
         html = """
@@ -251,16 +246,13 @@ class TestAcousticContinuityGate(unittest.TestCase):
             <span class="sentence-unit" id="c2-s-2" data-start="25.00" data-end="30.00"></span>
         </section>
         """
-        tmp_file = Path("/tmp/test_gap.html")
-        tmp_file.write_text(html, encoding="utf-8")
-        try:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_file = Path(td) / "test_gap.html"
+            tmp_file.write_text(html, encoding="utf-8")
             defects = audit_chapter_html(tmp_file)
             self.assertEqual(len(defects), 1)
             self.assertEqual(defects[0]["type"], "INTER_SENTENCE_VOID")
             self.assertEqual(defects[0]["duration"], 20.0)
-        finally:
-            if tmp_file.exists():
-                tmp_file.unlink()
 
     def test_skip_ranges_reconcile_voids(self):
         html = """
@@ -269,14 +261,11 @@ class TestAcousticContinuityGate(unittest.TestCase):
             <span class="sentence-unit" id="c2-s-2" data-start="39.00" data-end="45.00"></span>
         </section>
         """
-        tmp_file = Path("/tmp/test_reconciled.html")
-        tmp_file.write_text(html, encoding="utf-8")
-        try:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_file = Path(td) / "test_reconciled.html"
+            tmp_file.write_text(html, encoding="utf-8")
             defects = audit_chapter_html(tmp_file)
             self.assertEqual(len(defects), 0)
-        finally:
-            if tmp_file.exists():
-                tmp_file.unlink()
 
     def test_text_only_chapter_exempted(self):
         html = """
@@ -285,14 +274,11 @@ class TestAcousticContinuityGate(unittest.TestCase):
             <span class="sentence-unit" id="c1-s-2" data-start="null" data-end="null"></span>
         </section>
         """
-        tmp_file = Path("/tmp/test_text_only.html")
-        tmp_file.write_text(html, encoding="utf-8")
-        try:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_file = Path(td) / "test_text_only.html"
+            tmp_file.write_text(html, encoding="utf-8")
             defects = audit_chapter_html(tmp_file)
             self.assertEqual(len(defects), 0)
-        finally:
-            if tmp_file.exists():
-                tmp_file.unlink()
 
 
 def main():

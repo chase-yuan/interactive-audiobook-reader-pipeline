@@ -191,14 +191,25 @@ def auto_heal_canonical_quotes(items: list[dict]) -> list[dict]:
                     break
 
     if open_curly > 0:
-        if not last_text.endswith(('"', '”', "’")):
-            items[-1]["text"] = last_text + ("”" * min(open_curly, 2))
-        else:
-            for it in reversed(items):
-                t = it.get("text", "").rstrip()
-                if (t.count("“") - t.count("”")) > 0 and not t.endswith(('"', '”')):
-                    it["text"] = t + "”"
-                    break
+        # Prefer paragraph-boundary closure over dumping repeated quotes on the chapter's last line
+        from collections import defaultdict
+        by_para = defaultdict(list)
+        for idx, it in enumerate(items):
+            by_para[it.get("elem_idx", idx)].append(idx)
+        remaining = open_curly
+        for pid in sorted(by_para.keys()):
+            if remaining <= 0:
+                break
+            idxs = by_para[pid]
+            p_open = sum(items[i].get("text", "").count("“") - items[i].get("text", "").count("”") for i in idxs)
+            if p_open > 0:
+                last_i = idxs[-1]
+                t = items[last_i].get("text", "").rstrip()
+                if not t.endswith(('"', '”', "’")):
+                    items[last_i]["text"] = t + "”"
+                    remaining -= 1
+        if remaining > 0 and not last_text.endswith(('"', '”', "’")):
+            items[-1]["text"] = items[-1].get("text", "").rstrip() + "”"
     elif open_curly < 0:
         first_text = items[0].get("text", "").lstrip()
         if not first_text.startswith(('"', '“', "‘")):
@@ -407,10 +418,25 @@ def validate_canonical_sentences(items: list[dict]) -> list[str]:
         for iss in item_issues:
             errors.append(f"{item_id}: {iss}")
 
-        open_curly += text.count("“") - text.count("”")
+        # Chicago Manual of Style multi-paragraph quotation convention:
+        # When a spoken quote spans multiple paragraphs, each continuing paragraph opens
+        # with a leading “ without closing the previous paragraph. Do not double-count
+        # that continuation opener as a new nested open quote.
+        prev_elem_idx = items[idx - 1].get("elem_idx") if idx > 0 else None
+        cur_elem_idx = item.get("elem_idx")
+        is_new_paragraph = idx > 0 and (
+            (prev_elem_idx is not None and cur_elem_idx is not None and cur_elem_idx != prev_elem_idx)
+            or (prev_elem_idx is None and cur_elem_idx is None)
+        )
+        curly_opens = text.count("“")
+        curly_closes = text.count("”")
+        if is_new_paragraph and open_curly > 0 and text_s.startswith("“"):
+            curly_opens = max(0, curly_opens - 1)
+
+        open_curly += curly_opens - curly_closes
         open_straight = (open_straight + text.count('"')) % 2
 
-        if (text.count("“") > text.count("”") or text.count('"') % 2 == 1) and open_quote_origin is None:
+        if (curly_opens > curly_closes or text.count('"') % 2 == 1) and open_quote_origin is None:
             open_quote_origin = item_id
 
         if open_curly <= 0 and open_straight == 0:

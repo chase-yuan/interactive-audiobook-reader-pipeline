@@ -18,6 +18,7 @@ import json
 import hashlib
 import shutil
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -46,8 +47,8 @@ def validate_reader_ast(html_content: str) -> None:
     });
     console.log('ALL_SCRIPTS_VALID');
     """
-    tmp_path = f"/tmp/_ast_check_{os.getpid()}.html"
-    with open(tmp_path, "w", encoding="utf-8") as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".html", encoding="utf-8", delete=False) as f:
+        tmp_path = f.name
         f.write(html_content)
     try:
         proc = subprocess.run(
@@ -96,14 +97,15 @@ def apply_typing_to_book(book_target: str, *, force_rebuild: bool = False) -> di
 
     backup_file = html_file + '.bak'
 
-    # If backup exists and we force rebuild or need base, read from clean backup
-    if os.path.exists(backup_file):
+    # Prevent stale .bak from clobbering newer non-typing patches in html_file
+    if os.path.exists(backup_file) and os.path.getmtime(backup_file) >= os.path.getmtime(html_file):
         with open(backup_file, 'r', encoding='utf-8') as f:
             source_content = f.read()
     else:
         with open(html_file, 'r', encoding='utf-8') as f:
             source_content = f.read()
-        shutil.copy2(html_file, backup_file)
+        if not os.path.exists(backup_file) and 'id="typingModeBtn"' not in source_content:
+            shutil.copy2(html_file, backup_file)
 
     # Idempotency check if reading from current html_file without backup
     with open(html_file, 'r', encoding='utf-8') as f:

@@ -18,6 +18,7 @@ REQUIRED_IDS = (
     "chineseLockBtn",
     "repeatBtn",
     "focusModeBtn",
+    "typingModeBtn",
     "marginaliaNote",
     "bottomControlDock",
 )
@@ -31,6 +32,7 @@ REQUIRED_FUNCTIONS = (
     "toggleFocusMode",
     "cycleMainRepeat",
     "toggleChineseLock",
+    "toggleTypingMode",
 )
 
 
@@ -39,7 +41,7 @@ def _check_temporal_integrity(content: str) -> list:
     errors = []
     chapter_blocks = re.findall(r'<section\b([^>]*class="chapter-section[^>]*)>(.*?)</section>', content, re.DOTALL)
     word_re = re.compile(r'<span class="w"[^>]*?data-s="([^"]+)"[^>]*?data-e="([^"]+)"[^>]*?(?:data-timing-source="([^"]+)")?[^>]*?>([^<]*)</span>')
-    sent_re = re.compile(r'<(?:div|span) class="sentence-unit"[^>]*?id="([^"]+)"[^>]*?data-start="([^"]+)"[^>]*?data-end="([^"]+)"[^>]*?data-matched="([^"]+)"', re.DOTALL)
+    sent_re = re.compile(r'<(?:div|span)\b[^>]*class="sentence-unit(?:\s[^"]*)?"[^>]*?id="([^"]+)"[^>]*?data-start="([^"]+)"[^>]*?data-end="([^"]+)"[^>]*?data-matched="([^"]+)"', re.DOTALL)
 
     for tag_attrs, ch_content in chapter_blocks:
         m_ch = re.search(r'data-ch="(\d+)"', tag_attrs)
@@ -53,11 +55,11 @@ def _check_temporal_integrity(content: str) -> list:
             except Exception:
                 pass
 
-        units = re.split(r'<(?:div|span) class="sentence-unit"', ch_content)
+        units = re.split(r'(?=<(?:div|span)\b[^>]*class="sentence-unit(?:\s[^"]*)?")', ch_content)
         prev_end = None
         first_unit_checked = False
         for u in units[1:]:
-            m = sent_re.search('<span class="sentence-unit"' + u[:400]) or sent_re.search('<div class="sentence-unit"' + u[:400])
+            m = sent_re.search(u[:500])
             if not m:
                 continue
             uid, s_str, e_str, matched_str = m.group(1), m.group(2), m.group(3), m.group(4)
@@ -125,6 +127,118 @@ def _check_temporal_integrity(content: str) -> list:
                 prev_w = text
                 prev_src = src_val
     return errors
+
+
+def check_content_and_alignment_integrity(content: str) -> dict:
+    """
+    Hard content-level red-team gate catching OCR/EPUB/LLM/alignment defects:
+    1. Duplicate numbering in Chinese translations (e.g. '1. 1.', '2. 2. 2.')
+    2. Consecutive different English sentences sharing identical Chinese translation
+    3. Broken PDF/OCR line-wrap hyphens inside English words (e.g. 'pref- erentially')
+    4. Extreme EN-vs-ZH length mismatch (e.g. 5 English words mapped to 235 Chinese chars)
+    5. Synthetic uniform character-interpolated word timing (all gaps == 0.0)
+    """
+    import html as html_lib
+
+    errors = []
+    metrics = {
+        "sentences_inspected": 0,
+        "dup_numbering": 0,
+        "consecutive_dup_zh": 0,
+        "broken_ocr_hyphens": 0,
+        "en_zh_ratio_outliers": 0,
+        "uniform_timing_chapters": 0,
+    }
+    chapter_blocks = re.findall(r'<section\b([^>]*class="chapter-section[^>]*)>(.*?)</section>', content, re.DOTALL)
+    if not chapter_blocks:
+        chapter_blocks = [('data-ch="0"', content)]
+
+    unit_split_re = re.compile(r'(?=<(?:div|span)\b[^>]*class="sentence-unit(?:\s[^"]*)?")')
+    word_re = re.compile(r'<span class="w"[^>]*?data-s="([^"]*)"[^>]*?data-e="([^"]*)"[^>]*?>([^<]*)</span>')
+
+    for tag_attrs, ch_content in chapter_blocks:
+        m_ch = re.search(r'data-ch="(\d+)"', tag_attrs)
+        ch_num = m_ch.group(1) if m_ch else "?"
+        units = unit_split_re.split(ch_content)[1:]
+
+        prev_zh = ""
+        prev_en = ""
+        ch_dup_num = []
+        ch_dup_zh = []
+        ch_hyphens = []
+        ch_outliers = []
+        multi_word_sents = 0
+        zero_gap_sents = 0
+
+        for u in units:
+            head = u[:900]
+            m_id = re.search(r'\bid="([^"]+)"', head)
+            sid = m_id.group(1) if m_id else "?"
+            m_tr = re.search(r'\bdata-trans="([^"]*)"', head)
+            zh = html_lib.unescape(m_tr.group(1)).strip() if m_tr else ""
+
+            words = word_re.findall(u)
+            en_tokens = [html_lib.unescape(w[2]) for w in words]
+            en = " ".join(en_tokens).strip()
+            metrics["sentences_inspected"] += 1
+
+            # 1. Duplicate numbering in ZH
+            if zh and re.search(r'(\b\d+\.\s*)\1', zh):
+                metrics["dup_numbering"] += 1
+                if len(ch_dup_num) < 5:
+                    ch_dup_num.append(sid)
+
+            # 2. Consecutive different EN sharing identical ZH
+            if zh and len(zh) >= 12 and zh == prev_zh and en and en != prev_en:
+                metrics["consecutive_dup_zh"] += 1
+                if len(ch_dup_zh) < 5:
+                    ch_dup_zh.append(sid)
+            prev_zh = zh
+            prev_en = en
+
+            # 3. Broken PDF/OCR line-wrap hyphens (e.g. 'pref- erentially', 'Command- ments')
+            if en and re.search(r'\b[a-zA-Z]{3,}-\s+[a-z]{2,}\b', en):
+                # Exclude legitimate compound forms like 'self- and other-'
+                for hm in re.finditer(r'\b([a-zA-Z]{3,})-\s+([a-z]{2,})\b', en):
+                    if hm.group(2) not in {"and", "or", "to", "of", "in", "on", "for", "with", "as", "by", "at"}:
+                        metrics["broken_ocr_hyphens"] += 1
+                        if len(ch_hyphens) < 5:
+                            ch_hyphens.append(f"{sid}({hm.group(0)})")
+                        break
+
+            # 4. Extreme EN-vs-ZH length ratio (tiny EN mapped to giant pasted ZH)
+            n_words = len(en_tokens)
+            n_zh = len(zh)
+            if n_words >= 3 and n_zh > max(90, n_words * 11):
+                metrics["en_zh_ratio_outliers"] += 1
+                if len(ch_outliers) < 5:
+                    ch_outliers.append(f"{sid}({n_words}w/{n_zh}c)")
+
+            # 5. Synthetic uniform zero-gap word timing detector
+            if len(words) >= 6:
+                try:
+                    pairs = [(float(w[0]), float(w[1])) for w in words if w[0] not in ("", "null") and w[1] not in ("", "null")]
+                    if len(pairs) >= 6:
+                        multi_word_sents += 1
+                        gaps = [abs(pairs[i + 1][0] - pairs[i][1]) for i in range(len(pairs) - 1)]
+                        if all(g < 0.002 for g in gaps):
+                            zero_gap_sents += 1
+                except ValueError:
+                    pass
+
+        if ch_dup_num:
+            errors.append(f"Ch {ch_num}: duplicate numbering in translation (e.g. {', '.join(ch_dup_num)})")
+        if ch_dup_zh:
+            errors.append(f"Ch {ch_num}: consecutive different sentences share identical translation (e.g. {', '.join(ch_dup_zh)})")
+        if ch_hyphens:
+            errors.append(f"Ch {ch_num}: broken OCR line-wrap hyphenation (e.g. {', '.join(ch_hyphens)})")
+        if ch_outliers:
+            errors.append(f"Ch {ch_num}: extreme EN-vs-ZH length mismatch (e.g. {', '.join(ch_outliers)})")
+        if multi_word_sents >= 10 and (zero_gap_sents / multi_word_sents) >= 0.90:
+            metrics["uniform_timing_chapters"] += 1
+            errors.append(f"Ch {ch_num}: synthetic uniform zero-gap word timing detected ({zero_gap_sents}/{multi_word_sents} sentences have 0.0s inter-word gaps; requires real acoustic forced alignment)")
+
+    return {"status": "passed" if not errors else "failed", "errors": errors, "metrics": metrics}
 
 
 def check_acoustic_lead_silence(units_or_html, audio_path, max_lead=0.10, sample_size=15):
@@ -276,7 +390,8 @@ def smoke_check_html(html_path: Path, expected_chapters=None, audio_path=None):
         if f'id="{element_id}"' not in content:
             errors.append(f"missing required element id: {element_id}")
     for function_name in REQUIRED_FUNCTIONS:
-        if not re.search(rf"function\s+{re.escape(function_name)}\s*\(", content):
+        func_pattern = rf"(?:function\s+{re.escape(function_name)}\s*\(|(?:window\.)?{re.escape(function_name)}\s*=\s*function\s*\()"
+        if not re.search(func_pattern, content):
             errors.append(f"missing required JavaScript function: {function_name}")
 
     # Validate JavaScript AST syntax in script blocks
@@ -286,7 +401,8 @@ def smoke_check_html(html_path: Path, expected_chapters=None, audio_path=None):
             continue
         try:
             proc = subprocess.run(
-                ["node", "-e", "new Function(process.argv[1]);", script_content],
+                ["node", "-e", "const fs = require('fs'); new Function(fs.readFileSync(0, 'utf8'));"],
+                input=script_content,
                 capture_output=True,
                 text=True,
                 timeout=10,
@@ -325,6 +441,8 @@ def smoke_check_html(html_path: Path, expected_chapters=None, audio_path=None):
         if css.count("{") != css.count("}"):
             errors.append(f"style block {idx} has unbalanced braces (open={css.count('{')}, close={css.count('}')})")
     errors.extend(_check_temporal_integrity(content))
+    content_res = check_content_and_alignment_integrity(content)
+    errors.extend(content_res["errors"])
     if audio_path:
         lead_res = check_acoustic_lead_silence(html_path, audio_path)
         if lead_res.get("status") == "failed":
@@ -333,6 +451,7 @@ def smoke_check_html(html_path: Path, expected_chapters=None, audio_path=None):
         "status": "passed" if not errors else "failed",
         "errors": errors,
         "chapter_count": len(chapters),
+        "content_metrics": content_res["metrics"],
     }
 
 

@@ -363,6 +363,37 @@ class AcousticAlignmentRemediationTests(unittest.TestCase):
             manifest = root / "aligned_retake_manifest.json"
             self.assertTrue(manifest.exists())
 
+    def test_load_book_asr_variants_decoupling(self):
+        """High 2: Ensure monograph variants are decoupled and loadable from audio_content_profile.json."""
+        from dynamic_aligner import (
+            UNIVERSAL_PHRASE_VARIANTS,
+            UNIVERSAL_TOKEN_VARIANTS,
+            load_book_asr_variants,
+        )
+        # Default without book_dir has base variants
+        phrases, tokens, audio_phrases = load_book_asr_variants(None)
+        self.assertIn(("twenty percent", "20 percent"), phrases)
+        self.assertEqual(tokens.get("1"), "one")
+
+        # Custom profile in book_dir merges custom variants
+        with tempfile.TemporaryDirectory() as td:
+            b_dir = Path(td)
+            profile_path = b_dir / "audio_content_profile.json"
+            profile_path.write_text(json.dumps({
+                "schema_version": 1,
+                "audio_content_mode": "complete",
+                "asr_phrase_variants": [["custom phrase", "custom canonical"]],
+                "asr_token_variants": {"customtok": "canonicaltok"},
+                "asr_audio_phrase_variants": [["audio phrase", "audio canonical"]],
+            }), encoding="utf-8")
+
+            c_phrases, c_tokens, c_audio = load_book_asr_variants(b_dir)
+            self.assertIn(("custom phrase", "custom canonical"), c_phrases)
+            self.assertEqual(c_tokens.get("customtok"), "canonicaltok")
+            self.assertIn(("audio phrase", "audio canonical"), c_audio)
+            # Universal variants are preserved
+            self.assertIn(("twenty percent", "20 percent"), c_phrases)
+
 
 if __name__ == "__main__":
     unittest.main()

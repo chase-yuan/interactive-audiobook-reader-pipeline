@@ -403,6 +403,15 @@ def _auto_discover_and_build(book_dir, book_title=None, book_subtitle="Bilingual
             release_report_path=report_path,
             book_id=public_book_id,
         )
+        try:
+            bak_path = Path(str(master_html_path) + ".bak")
+            if bak_path.exists():
+                bak_path.unlink()
+            from apply_book_typing import apply_typing_to_book
+            apply_typing_to_book(master_html_path, force_rebuild=True)
+            print(f"--> Automatically injected interactive shadow typing engine into {master_html_path}")
+        except Exception as e:
+            print(f"--> [Warning] Could not inject typing mode into {master_html_path}: {e}")
         smoke = smoke_check_html(Path(master_html_path), expected_chapters=len(aligned_configs))
         if smoke["status"] != "passed":
             update_manifest(book_dir, manifest_chapters, status="blocked", input_files=input_files)

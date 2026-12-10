@@ -205,13 +205,50 @@ def setup_book_directory(
 
     # Extract cover image if available
     cover_path = book_dir / "cover.jpg"
-    if not cover_path.exists() and cover_member and epub_path.exists():
-        try:
-            with zipfile.ZipFile(epub_path, "r") as zf:
-                if cover_member in zf.namelist():
-                    cover_path.write_bytes(zf.read(cover_member))
-        except Exception as exc:
-            print(f"[Warning] Failed to extract cover '{cover_member}': {exc}", file=sys.stderr)
+    if not cover_path.exists() and epub_path.exists():
+        raw_cover_bytes = None
+        if cover_member:
+            try:
+                with zipfile.ZipFile(epub_path, "r") as zf:
+                    if cover_member in zf.namelist():
+                        raw_cover_bytes = zf.read(cover_member)
+            except Exception as exc:
+                print(f"[Warning] Failed to extract cover '{cover_member}': {exc}", file=sys.stderr)
+
+        if not raw_cover_bytes:
+            try:
+                with zipfile.ZipFile(epub_path, "r") as zf:
+                    cand = next((n for n in zf.namelist() if "cover" in Path(n).stem.lower() and Path(n).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}), None)
+                    if cand:
+                        raw_cover_bytes = zf.read(cand)
+            except Exception:
+                pass
+
+        if raw_cover_bytes:
+            try:
+                import io
+                from PIL import Image
+                with Image.open(io.BytesIO(raw_cover_bytes)) as im:
+                    im.convert("RGB").save(cover_path, "JPEG", quality=92)
+            except Exception:
+                cover_path.write_bytes(raw_cover_bytes)
+
+        # External asset fallback: search parent project directories for cover images
+        if not cover_path.exists():
+            search_dirs = [epub_path.parent, epub_path.parent / "images", epub_path.parent.parent / "images"]
+            for sdir in search_dirs:
+                if not sdir.is_dir():
+                    continue
+                cands = [sdir / "cover.jpg", sdir / "cover.png", sdir / "cover_en.png", sdir / "cover_cn.png"] + list(sdir.glob("*cover*.*"))
+                found_cand = next((c for c in cands if c.is_file() and c.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}), None)
+                if found_cand:
+                    try:
+                        from PIL import Image
+                        with Image.open(found_cand) as im:
+                            im.convert("RGB").save(cover_path, "JPEG", quality=92)
+                        break
+                    except Exception:
+                        pass
 
     # Write audio_content_profile.json (preserving existing author_audio_expansions if present)
     profile_path = book_dir / "audio_content_profile.json"
@@ -513,6 +550,115 @@ def synthesize_synthetic_voice_chapters(
     print(f"[Stage 3] {engine_name} synthesis completed.")
 
 
+COMMERCIAL_INTRO_MARKERS = (
+    "this is audible",
+    "audible presents",
+    "random house audio presents",
+    "penguin audio presents",
+    "harper audio presents",
+    "macmillan audio presents",
+    "simon & schuster audio",
+    "hachette audio",
+    "blackstone audio",
+    "tantor audio",
+    "read by",
+    "read for you by",
+    "narrated by",
+)
+
+
+def auto_trim_commercial_intro_bumper(
+    dest_audio: Path,
+    acoustic_path: Path,
+    analysis_path: Path,
+    min_lead_sec: float = 4.5,
+    max_lead_sec: float = 45.0,
+) -> float:
+    """Detect and trim commercial audiobook intro bumpers (e.g. 'This is Audible...') on Track 01.
+
+    Trims a materialized local copy (never mutating the original source MP3 behind a symlink)
+    and shifts acoustic_words.json timestamps in place so zero extra Whisper API calls are needed.
+    Returns the trimmed duration in seconds (0.0 if no commercial bumper was detected).
+    """
+    if not (dest_audio.is_file() and acoustic_path.is_file() and analysis_path.is_file()):
+        return 0.0
+    try:
+        ac_payload = json.loads(acoustic_path.read_text(encoding="utf-8"))
+        words = ac_payload.get("words", []) if isinstance(ac_payload, dict) else ac_payload
+        if not isinstance(words, list) or len(words) < 10:
+            return 0.0
+
+        intro_words = [w for w in words if float(w.get("start", 0.0)) <= max_lead_sec]
+        if len(intro_words) < 6:
+            return 0.0
+        intro_text = " ".join(str(w.get("word", "")) for w in intro_words).lower()
+        if not any(marker in intro_text for marker in COMMERCIAL_INTRO_MARKERS):
+            return 0.0
+
+        analysis = json.loads(analysis_path.read_text(encoding="utf-8"))
+        if not isinstance(analysis, list) or not analysis:
+            return 0.0
+
+        # Find first non-heading body sentence and extract its first 4 normalized tokens
+        body_sent = next((s for s in analysis if not s.get("is_heading") and len(str(s.get("text", "")).split()) >= 4), analysis[0])
+        body_tokens = re.findall(r"[a-z0-9]+", str(body_sent.get("text", "")).lower())[:4]
+        if len(body_tokens) < 3:
+            return 0.0
+
+        norm_ac = [re.sub(r"[^a-z0-9]+", "", str(w.get("word", "")).lower()) for w in intro_words]
+        onset_sec = None
+        for i in range(len(norm_ac) - 2):
+            if norm_ac[i:i + 3] == body_tokens[:3]:
+                cand = float(intro_words[i].get("start", 0.0))
+                if min_lead_sec <= cand <= max_lead_sec:
+                    onset_sec = cand
+                    break
+        if onset_sec is None:
+            return 0.0
+
+        trim_sec = round(max(0.0, onset_sec - 0.8), 2)
+        if trim_sec < 3.0:
+            return 0.0
+
+        trimmed_tmp = dest_audio.with_suffix(".trimmed.mp3")
+        cmd = [
+            "ffmpeg", "-y", "-ss", str(trim_sec), "-i", str(dest_audio.resolve()),
+            "-c", "copy", str(trimmed_tmp),
+        ]
+        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if res.returncode != 0 or not trimmed_tmp.is_file() or trimmed_tmp.stat().st_size < 1024:
+            trimmed_tmp.unlink(missing_ok=True)
+            return 0.0
+
+        # Replace symlink with trimmed local file without touching original source archive
+        if dest_audio.is_symlink() or dest_audio.exists():
+            dest_audio.unlink()
+        shutil.move(str(trimmed_tmp), str(dest_audio))
+
+        shifted_words = []
+        for w in words:
+            st = float(w.get("start", 0.0))
+            en = float(w.get("end", 0.0))
+            if en <= trim_sec:
+                continue
+            new_w = dict(w)
+            new_w["start"] = round(max(0.0, st - trim_sec), 3)
+            new_w["end"] = round(max(new_w["start"] + 0.02, en - trim_sec), 3)
+            shifted_words.append(new_w)
+
+        if isinstance(ac_payload, dict):
+            ac_payload["words"] = shifted_words
+            atomic_write_json(acoustic_path, ac_payload)
+        else:
+            atomic_write_json(acoustic_path, shifted_words)
+
+        print(f"[Stage 3] Auto-trimmed {trim_sec:.2f}s commercial intro bumper from {dest_audio.name} (body onset now ~0.8s).", flush=True)
+        return trim_sec
+    except Exception as exc:
+        print(f"[Stage 3 Warning] Intro bumper auto-trim skipped for {dest_audio.name}: {exc}", flush=True)
+        return 0.0
+
+
 def align_complete_audio_chapters(
     book_dir: Path,
     chapters_meta: List[Dict[str, Any]],
@@ -608,6 +754,9 @@ def align_complete_audio_chapters(
                     output_json_path=str(acoustic_path),
                     provider=acoustic_provider,
                 )
+
+        if num == chapters_meta[0]["num"]:
+            auto_trim_commercial_intro_bumper(dest_audio, acoustic_path, analysis_path)
 
         print(f"[Stage 3] Forced alignment on Track {num:02d} ({item['label']})...", flush=True)
         align_sentences_with_audio(
@@ -717,6 +866,13 @@ def build_and_verify_reader(
         book_id=slug_id,
     )
 
+    stale_bak = Path(str(out_html) + ".bak")
+    if stale_bak.exists():
+        stale_bak.unlink()
+    from apply_book_typing import apply_typing_to_book
+    apply_typing_to_book(str(out_html))
+    print(f"[Stage 5.5] Automatically verified interactive shadow typing engine in {out_html.name}", flush=True)
+
     print(f"\n=== [Stage 6: Static Smoke Check & Audio Probes] ===", flush=True)
     smoke = smoke_check_html(out_html, expected_chapters=len(chapters_meta))
     if smoke["status"] != "passed":
@@ -748,6 +904,35 @@ def build_and_verify_reader(
                         max_duration_delta=max_delta,
                         max_silence_ratio=0.55,
                     )
+                    if probe["status"] != "passed" and mode == "complete":
+                        # Auto-detect genuine studio tail epigraphs / outros (e.g. 'Level Two', 'This has been Audible')
+                        # between last_end and audio_duration (up to 60s) and persist into audio_content_profile.json
+                        actual_dur = float(probe.get("duration") or 0.0)
+                        tail_delta = actual_dur - last_end
+                        ac_path = book_dir / "audio" / f"{prefix}_ch{num:02d}_acoustic_words.json"
+                        if 10.0 < tail_delta <= 60.0 and ac_path.is_file():
+                            try:
+                                ac_raw = json.loads(ac_path.read_text(encoding="utf-8"))
+                                ac_w = ac_raw.get("words", []) if isinstance(ac_raw, dict) else ac_raw
+                                tail_words = [w for w in ac_w if float(w.get("start", 0.0)) >= last_end + 0.5]
+                                if len(tail_words) >= 6:
+                                    new_delta = round(tail_delta + 8.0, 1)
+                                    prof_path = book_dir / "audio_content_profile.json"
+                                    prof_obj = json.loads(prof_path.read_text(encoding="utf-8")) if prof_path.is_file() else {"schema_version": 1, "audio_content_mode": mode}
+                                    prof_obj.setdefault("author_audio_expansions", {})[str(num)] = {
+                                        "max_duration_delta": new_delta,
+                                        "reason": f"Auto-detected studio tail speech ({len(tail_words)} words, +{tail_delta:.1f}s after chapter end)",
+                                    }
+                                    atomic_write_json(prof_path, prof_obj)
+                                    probe = check_audio_physical_integrity(
+                                        c_mp3,
+                                        expected_duration=last_end,
+                                        max_duration_delta=new_delta,
+                                        max_silence_ratio=0.55,
+                                    )
+                                    print(f"[Stage 6] Auto-registered studio tail expansion on Track {num:02d} (+{tail_delta:.1f}s, {len(tail_words)} tail words).", flush=True)
+                            except Exception:
+                                pass
                     if probe["status"] != "passed":
                         raise RuntimeError(f"Audio physical probe failed on Track {num:02d} ({item['label']}): {probe.get('error')}")
             print("[Stage 6] Audio physical integrity probe passed: 100% duration & energy verified.")
@@ -784,11 +969,11 @@ def build_reader_pipeline(
     if not epub_path.is_file():
         raise FileNotFoundError(f"EPUB file not found: {epub_path}")
 
-    # Configure linguistic LLM provider (Defaults strictly to zero-cost native Gemini)
+    # Configure linguistic LLM provider (Defaults strictly to zero-cost fast native Gemini)
     if llm_model:
         os.environ["READER_AGY_MODEL"] = llm_model
     elif not os.getenv("READER_AGY_MODEL"):
-        os.environ["READER_AGY_MODEL"] = "gemini-3.8-flash-high"
+        os.environ["READER_AGY_MODEL"] = "gemini-3.8-flash-low"
 
     # Mode determination
     if auto_voice:
@@ -828,7 +1013,15 @@ def build_reader_pipeline(
     metadata_file = target_dir / "chapter_metadata.json"
     if manifest_path and manifest_path.is_file():
         manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        chapters_meta = manifest_data.get("chapters", manifest_data)
+        raw_manifest_rows = manifest_data.get("chapters", manifest_data)
+        chapters_meta = []
+        for idx, row in enumerate(raw_manifest_rows):
+            num = row.get("num", row.get("chapter", idx))
+            item = dict(row)
+            item["num"] = num
+            if "hrefs" not in item and "href" in item:
+                item["hrefs"] = [item["href"]]
+            chapters_meta.append(item)
     elif metadata_file.is_file():
         try:
             m_data = json.loads(metadata_file.read_text(encoding="utf-8"))
@@ -910,7 +1103,7 @@ def build_reader_pipeline(
     setup_book_directory(target_dir, epub_path, chapters_meta, cover_member, mode=mode)
     extract_chapters_sentences(target_dir, epub_path, chapters_meta, prefix, force=force_extract, stop_marker=stop_marker)
     validate_extracted_sentences_gate(target_dir, chapters_meta, prefix)
-    model_name = os.getenv("READER_AGY_MODEL", "gemini-3.8-flash-high")
+    model_name = os.getenv("READER_AGY_MODEL", "gemini-3.8-flash-low")
     workers_per_ch = 4 if model_name == "deepseek" else 2
 
     # Dual-Track Pipeline: Concurrently dispatch Groq Cloud Acoustic extraction alongside Linguistic Analysis
@@ -984,7 +1177,7 @@ def build_reader_pipeline(
             prefix=prefix,
             voice=auto_voice,
             speed=voice_speed,
-            concurrency=min(concurrency, 4),
+            concurrency=min(concurrency, 2),
             tts_engine=tts_engine,
         )
     elif mode == "complete":

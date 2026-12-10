@@ -97,25 +97,50 @@ async def _synthesize_edge_audio_bytes(text: str, voice: str, rate: str) -> byte
     return bytes(data)
 
 
+_FFMPEG_SEMAPHORE = threading.Semaphore(2)
+
+
 def _decode_mp3_to_pcm(mp3_bytes: bytes, target_sr: int = EDGE_SAMPLE_RATE) -> Any:
-    """Decode MP3 bytes to float32 mono PCM numpy array via ffmpeg."""
+    """Decode MP3 bytes to float32 mono PCM numpy array via in-memory soundfile or bounded ffmpeg."""
     if np is None:
         raise RuntimeError("numpy is required for PCM decoding in edge_synthesizer")
-    cmd = [
-        FFMPEG_BIN,
-        "-y",
-        "-f", "mp3",
-        "-i", "pipe:0",
-        "-f", "f32le",
-        "-ar", str(target_sr),
-        "-ac", "1",
-        "pipe:1"
-    ]
-    proc = subprocess.run(cmd, input=mp3_bytes, capture_output=True, check=False)
-    if proc.returncode != 0:
-        err = proc.stderr.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"FFmpeg MP3 decoding failed (exit {proc.returncode}): {err}")
-    return np.frombuffer(proc.stdout, dtype=np.float32)
+
+    # 1. High-performance in-memory decoding via soundfile (0 subprocesses, 0 file descriptors)
+    try:
+        import soundfile as sf
+        import io
+        samples, sr = sf.read(io.BytesIO(mp3_bytes), dtype="float32")
+        if samples.ndim > 1:
+            samples = np.mean(samples, axis=1)
+        if sr == target_sr:
+            return samples.astype(np.float32)
+        try:
+            import scipy.signal
+            num_samples = int(len(samples) * float(target_sr) / float(sr))
+            resampled = scipy.signal.resample(samples, num_samples)
+            return resampled.astype(np.float32)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+    # 2. Resilient bounded FFmpeg fallback (semaphore guarantees at most 2 concurrent ffmpeg pipes)
+    with _FFMPEG_SEMAPHORE:
+        cmd = [
+            FFMPEG_BIN,
+            "-y",
+            "-f", "mp3",
+            "-i", "pipe:0",
+            "-f", "f32le",
+            "-ar", str(target_sr),
+            "-ac", "1",
+            "pipe:1"
+        ]
+        proc = subprocess.run(cmd, input=mp3_bytes, capture_output=True, check=False)
+        if proc.returncode != 0:
+            err = proc.stderr.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"FFmpeg MP3 decoding failed (exit {proc.returncode}): {err}")
+        return np.frombuffer(proc.stdout, dtype=np.float32)
 
 
 def synthesize_sentence_edge(
@@ -124,7 +149,7 @@ def synthesize_sentence_edge(
     speed: float = 1.0,
     target_sr: int = EDGE_SAMPLE_RATE,
 ) -> Any:
-    """Synthesize a single sentence using Edge-TTS with fallback recovery."""
+    """Synthesize a single sentence using Edge-TTS with resilient fallback and socket recovery."""
     if np is None or edge_tts is None:
         raise RuntimeError("numpy and edge-tts must be installed to use synthesize_sentence_edge")
     rate = speed_to_edge_rate(speed)
@@ -132,18 +157,31 @@ def synthesize_sentence_edge(
     if not any(c.isalnum() for c in acoustic_text):
         return np.zeros(int(target_sr * 0.30), dtype=np.float32)
 
-    try:
-        mp3_bytes = _run_coroutine(_synthesize_edge_audio_bytes(acoustic_text, voice, rate))
-        return _decode_mp3_to_pcm(mp3_bytes, target_sr)
-    except Exception as exc1:
-        logger.warning("Edge-TTS attempt 1 failed on '%s...': %s; attempting text normalization", acoustic_text[:40], exc1)
-        # Attempt 2: Clean punctuation
-        norm_text = re.sub(r"[^\w\s.,!?'\"-]", " ", acoustic_text)
-        norm_text = re.sub(r"\s+", " ", norm_text).strip()
-        if not norm_text:
-            return np.zeros(int(target_sr * 0.30), dtype=np.float32)
-        mp3_bytes = _run_coroutine(_synthesize_edge_audio_bytes(norm_text, voice, rate))
-        return _decode_mp3_to_pcm(mp3_bytes, target_sr)
+    import time
+    target_text = acoustic_text
+    retries = 3
+    last_exc = None
+    for attempt in range(1, retries + 1):
+        try:
+            mp3_bytes = _run_coroutine(_synthesize_edge_audio_bytes(target_text, voice, rate))
+            return _decode_mp3_to_pcm(mp3_bytes, target_sr)
+        except Exception as exc:
+            last_exc = exc
+            time.sleep(0.5 * attempt)
+            # Recreate thread-local event loop on socket/SSL failure to release stale file descriptors
+            if hasattr(_THREAD_LOCAL, "loop"):
+                try:
+                    if _THREAD_LOCAL.loop and not _THREAD_LOCAL.loop.is_closed():
+                        _THREAD_LOCAL.loop.close()
+                except Exception:
+                    pass
+                _THREAD_LOCAL.loop = None
+            target_text = re.sub(r"[^\w\s.,!?'\"-]", " ", acoustic_text)
+            target_text = re.sub(r"\s+", " ", target_text).strip()
+            if not target_text:
+                return np.zeros(int(target_sr * 0.30), dtype=np.float32)
+                
+    raise last_exc
 
 
 def synthesize_chapter(
@@ -228,7 +266,7 @@ def synthesize_chapter(
                     audio_samples = synthesize_sentence_edge(acoustic_text, voice=voice, speed=speed, target_sr=sr)
             np.savez_compressed(c_file, samples=audio_samples)
 
-        workers = min(10, len(missing_entries))
+        workers = min(3, len(missing_entries))
         with ThreadPoolExecutor(max_workers=workers) as executor:
             list(executor.map(_fetch_entry, missing_entries))
 
