@@ -13,7 +13,7 @@ from contract_adapters import (
 )
 
 
-FIXTURE_DIR = Path(__file__).parent / "fixtures" / "phase0"
+FIXTURE_DIR = Path(__file__).resolve().parent.parent / "fixtures" / "phase0"
 
 
 class ContractAdapterTests(unittest.TestCase):

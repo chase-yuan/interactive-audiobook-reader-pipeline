@@ -1,10 +1,15 @@
-# Interactive Audiobook Reader Pipeline
-# Designed specifically for macOS & Apple Silicon (M1/M2/M3/M4)
-#
-# 1. Pure Text Interactive Readers: Zero external dependencies (uses Python 3.9+ standard library).
-# 2. Apple Silicon Hardware-Accelerated Acoustic Engine:
+# Core HTTP & Cloud Acoustic Engine
+requests>=2.25.0
+
+# Apple Silicon Hardware-Accelerated Acoustic Engine (macOS only)
 mlx-whisper>=0.4.0; sys_platform == 'darwin'
 
-# Optional utilities:
+# Optional TTS Engines (install if using --auto-voice)
+edge-tts>=6.1.0
+numpy>=1.24.0
+# kokoro-onnx>=0.4.0
+# onnxruntime>=1.16.0
+
+# Optional Deployment & Cover Utilities
 boto3>=1.34.0
 Pillow>=10.0.0

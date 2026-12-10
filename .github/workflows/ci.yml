@@ -49,7 +49,7 @@ jobs:
           python -m json.tool fixtures/phase0/example_ch01_full_analysis.json >/dev/null
 
       - name: Run regression suite
-        run: python -m unittest discover -v
+        run: python -m unittest discover -s tests -t . -v
 
       - name: Set up Node
         uses: actions/setup-node@v4

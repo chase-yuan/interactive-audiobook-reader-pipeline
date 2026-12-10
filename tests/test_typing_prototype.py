@@ -6,9 +6,12 @@ Guards compilation integrity, Node.js AST syntax, DOM tokens, O(1) projection, a
 
 import os
 import subprocess
+import sys
 import unittest
 
-PIPELINE_ROOT = os.path.dirname(os.path.abspath(__file__))
+PIPELINE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PIPELINE_ROOT not in sys.path:
+    sys.path.insert(0, PIPELINE_ROOT)
 OUTPUT_HTML = os.path.join(PIPELINE_ROOT, "outputs", "prototype-typing-reader.html")
 BUILDER_SCRIPT = os.path.join(PIPELINE_ROOT, "build_prototype.py")
 
