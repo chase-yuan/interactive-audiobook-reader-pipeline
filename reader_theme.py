@@ -1810,7 +1810,7 @@ body {
 .focus-sentence-text .w,
 .pocket-sentence-text .w {
   display: inline;
-  transition: background-color var(--transition-fast);
+  transition: none;
 }
 
 /* ZERO LAYOUT JITTER (AP4): Strictly zero padding to prevent horizontal font expansion and reflow */

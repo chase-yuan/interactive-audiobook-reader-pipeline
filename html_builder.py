@@ -3033,7 +3033,7 @@ function syncPlayback() {
               const ws = parseFloat(w.dataset.s);
               const wEnd = parseFloat(w.dataset.e);
               const nextStart = (i < wordEls.length - 1) ? parseFloat(wordEls[i + 1].dataset.s) : wEnd;
-              const we = (nextStart > wEnd && nextStart - wEnd <= 0.10) ? nextStart : (wEnd + 0.06);
+              const we = (nextStart > wEnd && nextStart - wEnd <= 0.45) ? nextStart : (wEnd + 0.08);
               if (curTime >= ws && curTime < we) {
                 foundWord = w;
                 foundIndex = i;
