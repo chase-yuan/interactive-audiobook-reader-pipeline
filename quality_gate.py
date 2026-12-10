@@ -401,7 +401,8 @@ def smoke_check_html(html_path: Path, expected_chapters=None, audio_path=None):
             continue
         try:
             proc = subprocess.run(
-                ["node", "-e", "new Function(process.argv[1]);", script_content],
+                ["node", "-e", "const fs = require('fs'); new Function(fs.readFileSync(0, 'utf8'));"],
+                input=script_content,
                 capture_output=True,
                 text=True,
                 timeout=10,
