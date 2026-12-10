@@ -13,7 +13,7 @@ PIPELINE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PIPELINE_ROOT not in sys.path:
     sys.path.insert(0, PIPELINE_ROOT)
 OUTPUT_HTML = os.path.join(PIPELINE_ROOT, "outputs", "prototype-typing-reader.html")
-BUILDER_SCRIPT = os.path.join(PIPELINE_ROOT, "build_prototype.py")
+BUILDER_SCRIPT = os.path.join(PIPELINE_ROOT, "src", "audiobook_pipeline", "build_prototype.py")
 
 
 class TestTypingPrototype(unittest.TestCase):

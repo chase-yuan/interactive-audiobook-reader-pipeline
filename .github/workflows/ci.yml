@@ -40,13 +40,13 @@ jobs:
         run: python -m pip install --upgrade pip && python -m pip install -e .
 
       - name: Compile Python modules
-        run: python -m py_compile *.py
+        run: python -m py_compile *.py src/audiobook_pipeline/*.py
 
       - name: Validate tracked JSON contracts
         run: |
-          python -m json.tool failure_ledger.json >/dev/null
-          python -m json.tool fixtures/phase0/example_ch01_canonical_sentences.json >/dev/null
-          python -m json.tool fixtures/phase0/example_ch01_full_analysis.json >/dev/null
+          python -m json.tool tests/failure_ledger.json >/dev/null
+          python -m json.tool tests/fixtures/phase0/example_ch01_canonical_sentences.json >/dev/null
+          python -m json.tool tests/fixtures/phase0/example_ch01_full_analysis.json >/dev/null
 
       - name: Run regression suite
         run: python -m unittest discover -s tests -t . -v

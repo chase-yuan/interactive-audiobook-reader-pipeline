@@ -54,6 +54,7 @@ reader-release = "release_cli:main"
 reader-build = "universal_runner:main"
 
 [tool.setuptools]
+package-dir = {"" = "src/audiobook_pipeline"}
 py-modules = [
   "acoustic_backend",
   "acoustic_repair",

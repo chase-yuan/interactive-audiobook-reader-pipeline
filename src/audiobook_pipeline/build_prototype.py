@@ -7,8 +7,9 @@ import logging
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ASSETS_SOUND = os.path.join(_HERE, 'assets', 'sound_samples.json')
-_OUTPUTS_SOUND = os.path.join(_HERE, 'outputs', 'sound_samples.json')
+_REPO_ROOT = os.path.dirname(os.path.dirname(_HERE)) if os.path.basename(_HERE) == "audiobook_pipeline" else _HERE
+_ASSETS_SOUND = os.path.join(_REPO_ROOT, 'assets', 'sound_samples.json')
+_OUTPUTS_SOUND = os.path.join(_REPO_ROOT, 'outputs', 'sound_samples.json')
 sound_samples_file = _ASSETS_SOUND if os.path.exists(_ASSETS_SOUND) else _OUTPUTS_SOUND
 if not os.path.exists(sound_samples_file):
     raise FileNotFoundError(
@@ -2497,7 +2498,7 @@ def generate_synthetic_base_reader(output_path: str = None) -> str:
 if __name__ == '__main__':
     default_source = '/Users/lindy/Vault/Audible/books/misbehaving/index.html'
     source_path = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('BOOK_INDEX_PATH', default_source)
-    default_target_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'outputs')
+    default_target_dir = os.path.join(_REPO_ROOT, 'outputs')
     target_dir = sys.argv[2] if len(sys.argv) > 2 else os.environ.get('OUTPUT_DIR', default_target_dir)
     os.makedirs(target_dir, exist_ok=True)
     target_path = os.path.join(target_dir, 'prototype-typing-reader.html')

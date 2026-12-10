@@ -23,8 +23,10 @@ from typing import Any
 from artifact_io import atomic_write_json
 
 
-_ROOT_PROMPT = Path(__file__).with_name("LINGUISTIC_ANALYSIS_PROMPT.md")
-_DOCS_PROMPT = Path(__file__).resolve().parent / "docs" / "LINGUISTIC_ANALYSIS_PROMPT.md"
+_HERE = Path(__file__).resolve().parent
+_REPO_ROOT = _HERE.parent.parent if _HERE.name == "audiobook_pipeline" else _HERE
+_ROOT_PROMPT = _REPO_ROOT / "LINGUISTIC_ANALYSIS_PROMPT.md"
+_DOCS_PROMPT = _REPO_ROOT / "docs" / "LINGUISTIC_ANALYSIS_PROMPT.md"
 PROMPT_PATH = _ROOT_PROMPT if _ROOT_PROMPT.is_file() else _DOCS_PROMPT
 CHUNK_SIZE = 50
 
