@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10b981?style=flat-square" alt="License"></a>
 </p>
 
-![Interactive Bilingual Reader Demo](docs/images/demo_interactive_flow.gif)
+![Interactive Bilingual Reader Demo](docs/images/demo_interactive_flow_v2.gif)
 
 > **Live Demo:** Open [audiblelibrary.online](https://audiblelibrary.online/books/the-psychology-of-money/) in any modern browser — zero installation required.
 

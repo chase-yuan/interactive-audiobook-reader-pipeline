@@ -52,7 +52,7 @@
 
 ## 核心交互与沉浸系统
 
-![交互式阅读器实机演示](docs/images/demo_interactive_flow.gif)
+![交互式阅读器实机演示](images/demo_interactive_flow_v2.gif)
 
 ### 1. 毫秒级单词原声追踪 (Acoustic Tracking)
 基于 Apple Silicon 神经网络计算的高精度时间戳，文字背景平滑跟随原声朗读点亮，无视觉抖动。
