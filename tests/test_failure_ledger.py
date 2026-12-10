@@ -5,7 +5,7 @@ from pathlib import Path
 
 class FailureLedgerTests(unittest.TestCase):
     def test_every_ledger_entry_has_a_regression_test(self):
-        path = Path(__file__).resolve().parent.parent / "failure_ledger.json"
+        path = Path(__file__).resolve().parent / "failure_ledger.json"
         ledger = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(ledger["schema_version"], 1)
         self.assertTrue(ledger["entries"])

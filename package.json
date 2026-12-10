@@ -4,21 +4,21 @@
   "description": "A deterministic, industrial toolchain for transforming EPUB chapters and audiobook audio into an Apple Books-grade standalone interactive reading experience with word-level forced alignment, bilingual vocabulary breakdown, and zero-dependency publication.",
   "main": "index.js",
   "scripts": {
-    "test:browser": "playwright test",
-    "test:browser:reader": "playwright test reader_runtime"
+    "test:browser": "playwright test --config tests/playwright.config.mjs",
+    "test:browser:reader": "playwright test --config tests/playwright.config.mjs reader_runtime"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ZACK1997999/interactive-audiobook-reader-pipeline.git"
+    "url": "git+https://github.com/chase-yuan/interactive-audiobook-reader-pipeline.git"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "bugs": {
-    "url": "https://github.com/ZACK1997999/interactive-audiobook-reader-pipeline/issues"
+    "url": "https://github.com/chase-yuan/interactive-audiobook-reader-pipeline/issues"
   },
-  "homepage": "https://github.com/ZACK1997999/interactive-audiobook-reader-pipeline#readme",
+  "homepage": "https://github.com/chase-yuan/interactive-audiobook-reader-pipeline#readme",
   "devDependencies": {
     "@playwright/test": "^1.62.1"
   }

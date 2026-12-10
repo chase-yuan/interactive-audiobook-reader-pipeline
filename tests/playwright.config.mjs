@@ -1,5 +1,5 @@
 export default {
-  testDir: './browser_tests',
+  testDir: './browser',
   timeout: 30_000,
   use: { browserName: 'chromium', headless: true },
   reporter: 'line',

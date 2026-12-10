@@ -20,7 +20,8 @@ def sha256(path):
 
 def create_manifest(book_dir, source_files, audio_files, model="mlx-community/whisper-large-v3-turbo"):
     try:
-        repo_dir = Path(__file__).resolve().parent
+        _here = Path(__file__).resolve().parent
+        repo_dir = _here.parent.parent if _here.name == "audiobook_pipeline" else _here
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo_dir, text=True).strip()
     except (OSError, subprocess.CalledProcessError):
         revision = None
@@ -50,7 +51,8 @@ def _input_record(path, role):
 def update_manifest(book_dir, chapters, status="in_progress", model="mlx-community/whisper-large-v3-turbo", input_files=None):
     """Write a resumable chapter-stage manifest without copying book content."""
     try:
-        repo_dir = Path(__file__).resolve().parent
+        _here = Path(__file__).resolve().parent
+        repo_dir = _here.parent.parent if _here.name == "audiobook_pipeline" else _here
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo_dir, text=True).strip()
     except (OSError, subprocess.CalledProcessError):
         revision = None

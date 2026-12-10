@@ -7,8 +7,9 @@ import logging
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ASSETS_SOUND = os.path.join(_HERE, 'assets', 'sound_samples.json')
-_OUTPUTS_SOUND = os.path.join(_HERE, 'outputs', 'sound_samples.json')
+_REPO_ROOT = os.path.dirname(os.path.dirname(_HERE)) if os.path.basename(_HERE) == "audiobook_pipeline" else _HERE
+_ASSETS_SOUND = os.path.join(_REPO_ROOT, 'assets', 'sound_samples.json')
+_OUTPUTS_SOUND = os.path.join(_REPO_ROOT, 'outputs', 'sound_samples.json')
 sound_samples_file = _ASSETS_SOUND if os.path.exists(_ASSETS_SOUND) else _OUTPUTS_SOUND
 if not os.path.exists(sound_samples_file):
     raise FileNotFoundError(
