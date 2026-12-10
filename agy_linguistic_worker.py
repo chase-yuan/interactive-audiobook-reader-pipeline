@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -22,7 +23,9 @@ from typing import Any
 from artifact_io import atomic_write_json
 
 
-PROMPT_PATH = Path(__file__).with_name("LINGUISTIC_ANALYSIS_PROMPT.md")
+_ROOT_PROMPT = Path(__file__).with_name("LINGUISTIC_ANALYSIS_PROMPT.md")
+_DOCS_PROMPT = Path(__file__).resolve().parent / "docs" / "LINGUISTIC_ANALYSIS_PROMPT.md"
+PROMPT_PATH = _ROOT_PROMPT if _ROOT_PROMPT.is_file() else _DOCS_PROMPT
 CHUNK_SIZE = 50
 
 
@@ -187,27 +190,66 @@ def verify_analysis(data: Any, canonical_data: list[dict]) -> None:
                 raise RuntimeError(f"malformed vocabulary item in record {item_id}")
 
 
-def _call_deepseek_batch(prompt: str, timeout: int = 120) -> str:
-    api_key = os.getenv("DEEPSEEK_API_KEY")
-    if not api_key:
-        raise RuntimeError("DEEPSEEK_API_KEY not set")
-    import urllib.request
-    url = "https://api.deepseek.com/chat/completions"
+def _call_openai_compatible_batch(
+    prompt: str,
+    url: str,
+    api_key: str,
+    model: str,
+    timeout: int = 120,
+) -> str:
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key}"
+        "Authorization": f"Bearer {api_key}",
     }
     payload = {
-        "model": "deepseek-chat",
-        "messages": [
-            {"role": "user", "content": prompt}
-        ],
-        "temperature": 0.2
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.2,
     }
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         result = json.loads(resp.read().decode("utf-8"))
         return result["choices"][0]["message"]["content"]
+
+
+def _call_deepseek_batch(prompt: str, timeout: int = 120) -> str:
+    api_key = os.getenv("DEEPSEEK_API_KEY")
+    if not api_key:
+        raise RuntimeError("DEEPSEEK_API_KEY not set")
+    return _call_openai_compatible_batch(
+        prompt=prompt,
+        url="https://api.deepseek.com/chat/completions",
+        api_key=api_key,
+        model=os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+        timeout=timeout,
+    )
+
+
+def _call_openai_batch(prompt: str, timeout: int = 120) -> str:
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError("OPENAI_API_KEY not set")
+    base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    return _call_openai_compatible_batch(
+        prompt=prompt,
+        url=f"{base_url}/chat/completions",
+        api_key=api_key,
+        model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+        timeout=timeout,
+    )
+
+
+def _call_groq_batch(prompt: str, timeout: int = 120) -> str:
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY not set")
+    return _call_openai_compatible_batch(
+        prompt=prompt,
+        url="https://api.groq.com/openai/v1/chat/completions",
+        api_key=api_key,
+        model=os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        timeout=timeout,
+    )
 
 
 def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, total_batches: int,
@@ -255,20 +297,30 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
                 fallback_models.append(cand)
         if os.getenv("DEEPSEEK_API_KEY") and "deepseek" not in fallback_models:
             fallback_models.append("deepseek")
+        if os.getenv("OPENAI_API_KEY") and "openai" not in fallback_models:
+            fallback_models.append("openai")
+        if os.getenv("GROQ_API_KEY") and "groq" not in fallback_models:
+            fallback_models.append("groq")
 
     print_timeout = f"{max(int(timeout), 30)}s" if timeout < 120 else f"{int(timeout // 60)}m"
     if timeout % 60 != 0 and timeout >= 120:
         print_timeout = f"{timeout}s"
 
-    for attempt in range(1, max_batch_attempts + 1):
+    attempt = 0
+    while attempt < max_batch_attempts:
+        attempt += 1
         model_name = fallback_models[(attempt - 1) % len(fallback_models)]
         base_cmd = ["agy"]
-        if model_name and model_name != "deepseek":
+        if model_name and model_name not in ("deepseek", "openai", "groq"):
             base_cmd.extend(["--model", model_name])
 
         try:
             if model_name == "deepseek":
                 raw_output = _call_deepseek_batch(prompt, timeout=timeout)
+            elif model_name == "openai":
+                raw_output = _call_openai_batch(prompt, timeout=timeout)
+            elif model_name == "groq":
+                raw_output = _call_groq_batch(prompt, timeout=timeout)
             else:
                 if len(prompt) > 32768:
                     sys.stderr.write(f"⚠️ [AGY_WORKER] Warning: Batch {batch_idx + 1} prompt payload size ({len(prompt)} chars) nears argv limit.\n")
@@ -351,6 +403,17 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
             except Exception as write_err:
                 sys.stderr.write(f"⚠️ [AGY_WORKER] Warning: Failed to persist batch cache {cache_file.name}: {write_err}\n")
             return ordered_batch
+        except FileNotFoundError:
+            api_backends = [m for m in ("deepseek", "openai", "groq") if m in fallback_models]
+            if api_backends:
+                fallback_models = api_backends
+                attempt = 0
+                continue
+            raise RuntimeError(
+                "No LLM backend available for linguistic analysis. "
+                "Set DEEPSEEK_API_KEY, OPENAI_API_KEY, or GROQ_API_KEY, "
+                "or run with --no-llm / --demo for an offline preview."
+            )
         except subprocess.TimeoutExpired:
             last_error = f"agy timed out after {timeout}s on batch {batch_idx + 1} (model {model_name})"
             sys.stderr.write(f"⚠️ [AGY_WORKER] {last_error}\n")

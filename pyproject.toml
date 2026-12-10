@@ -3,18 +3,45 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "immersive-audiobook-reader-pipeline"
+name = "interactive-audiobook-reader-pipeline"
 version = "0.5.0"
-description = "A configurable EPUB/audiobook alignment and immersive reader pipeline"
+description = "Compile any EPUB + audiobook into an offline, single-file Apple Books-grade interactive reader with word-level Whisper sync, shadow typing, and CEFR vocabulary cards."
+readme = "README.md"
+license = {text = "MIT"}
 requires-python = ">=3.9"
+keywords = ["epub", "audiobook", "mlx-whisper", "forced-alignment", "language-learning", "shadowing", "tts", "bilingual-reader"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Education",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.13",
+]
 dependencies = [
   "requests>=2.25.0"
 ]
 
+[project.urls]
+Homepage = "https://github.com/chase-yuan/interactive-audiobook-reader-pipeline"
+Repository = "https://github.com/chase-yuan/interactive-audiobook-reader-pipeline"
+
 [project.optional-dependencies]
-acoustic = ["mlx-whisper"]
+acoustic = ["mlx-whisper>=0.4.0; sys_platform == 'darwin'"]
 whisperx = ["whisperx"]
+tts = ["edge-tts>=6.1.0", "kokoro-onnx>=0.4.0", "onnxruntime>=1.16.0", "numpy>=1.24.0"]
 deployment = ["boto3>=1.34", "Pillow>=10"]
+all = [
+  "edge-tts>=6.1.0",
+  "kokoro-onnx>=0.4.0",
+  "onnxruntime>=1.16.0",
+  "numpy>=1.24.0",
+  "boto3>=1.34",
+  "Pillow>=10",
+  "mlx-whisper>=0.4.0; sys_platform == 'darwin'",
+]
 
 [project.scripts]
 reader-pipeline = "pipeline:main"
@@ -28,44 +55,50 @@ reader-build = "universal_runner:main"
 
 [tool.setuptools]
 py-modules = [
+  "acoustic_backend",
+  "acoustic_repair",
+  "acoustic_text_utils",
   "acoustic_whisper",
-  "models",
-  "audio_resolver",
+  "agy_linguistic_worker",
   "alignment_backend",
-  "contract_adapters",
-  "content_profile",
-  "chapter_resolver",
+  "apply_book_typing",
+  "artifact_io",
+  "audio_resolver",
+  "build_prototype",
   "chapter_locator",
   "chapter_metadata",
-  "acoustic_backend",
-  "whisperx_backend",
+  "chapter_resolver",
+  "cloud_acoustic_engine",
   "config",
+  "content_profile",
+  "contract_adapters",
+  "deployment_preflight",
   "dynamic_aligner",
+  "edge_synthesizer",
   "extract_epub",
+  "generate_promo_video",
   "html_builder",
-  "pipeline",
-  "run_manifest",
-  "artifact_io",
-  "validate_outputs",
-  "manifests",
-  "publication_verify",
-  "r2_upload",
-  "quality_gate",
   "industrial_orchestrator",
-  "agy_linguistic_worker",
-  "mlx_acoustic_worker",
+  "inspect_epub",
   "intake_reconciler",
   "kokoro_synthesizer",
   "local_publisher",
+  "manifests",
+  "mlx_acoustic_worker",
+  "models",
   "pdf_intake_normalizer",
+  "pipeline",
+  "publication_verify",
   "publisher",
+  "quality_gate",
+  "r2_upload",
   "reader_theme",
-  "release_token",
-  "acoustic_repair",
-  "deployment_preflight",
   "release_cli",
+  "release_token",
+  "run_manifest",
+  "sentence_metrics",
   "universal_runner",
-  "cloud_acoustic_engine",
-  "sentence_metrics"
+  "validate_outputs",
+  "whisperx_backend"
 ]
 

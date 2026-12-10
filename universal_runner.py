@@ -449,6 +449,34 @@ def run_parallel_linguistic_analysis(
     print("[Stage 2] High-throughput linguistic analysis completed.")
 
 
+def synthesize_offline_linguistic_analysis(
+    book_dir: Path,
+    chapters_meta: List[Dict[str, Any]],
+    prefix: str,
+) -> None:
+    """Generate offline linguistic placeholders when --no-llm or --demo is used."""
+    print("\n=== [Stage 2: Offline Mode (--no-llm) — Skipping LLM Translation] ===", flush=True)
+    for item in chapters_meta:
+        num = item["num"]
+        can_path = book_dir / f"{prefix}_ch{num:02d}_canonical_sentences.json"
+        ana_path = book_dir / f"{prefix}_ch{num:02d}_full_analysis.json"
+        if is_analysis_valid(ana_path, can_path):
+            continue
+        if not can_path.is_file():
+            raise FileNotFoundError(f"Missing canonical sentences for Track {num:02d}: {can_path}")
+        can_data = json.loads(can_path.read_text(encoding="utf-8"))
+        out_records = []
+        for rec in can_data:
+            sid = rec.get("id", "s-0")
+            out_records.append({
+                **rec,
+                "trans": rec.get("trans") or f"[{sid}] Offline preview (set DEEPSEEK_API_KEY or OPENAI_API_KEY for translation)",
+                "vocab": rec.get("vocab", []),
+            })
+        atomic_write_json(ana_path, out_records)
+    print(f"[Stage 2] Offline records prepared for {len(chapters_meta)} chapter(s).")
+
+
 def synthesize_text_only_aligned_sentences(
     book_dir: Path,
     chapters_meta: List[Dict[str, Any]],
@@ -963,16 +991,17 @@ def build_reader_pipeline(
     acoustic_provider: str = "auto",
     tts_engine: str = "auto",
     stop_marker: Optional[str] = None,
+    no_llm: bool = False,
 ) -> Path:
     t_start = time.time()
     epub_path = epub_path.expanduser().resolve()
     if not epub_path.is_file():
         raise FileNotFoundError(f"EPUB file not found: {epub_path}")
 
-    # Configure linguistic LLM provider (Defaults strictly to zero-cost fast native Gemini)
+    # Configure linguistic LLM provider (use agy only when installed locally)
     if llm_model:
         os.environ["READER_AGY_MODEL"] = llm_model
-    elif not os.getenv("READER_AGY_MODEL"):
+    elif not os.getenv("READER_AGY_MODEL") and shutil.which("agy"):
         os.environ["READER_AGY_MODEL"] = "gemini-3.8-flash-low"
 
     # Mode determination
@@ -1001,7 +1030,11 @@ def build_reader_pipeline(
     # Set up book directory
     if book_dir is None:
         safe_title = re.sub(r"[/\\:*?\"<>|]", "-", title).strip()
-        target_dir = Path.home() / "Vault" / "audiobook" / safe_title
+        personal_vault = Path.home() / "Vault" / "audiobook"
+        if personal_vault.is_dir():
+            target_dir = personal_vault / safe_title
+        else:
+            target_dir = Path.cwd() / "output" / safe_title
     else:
         target_dir = book_dir.expanduser().resolve()
 
@@ -1147,7 +1180,11 @@ def build_reader_pipeline(
                             "label": item.get("label", f"Track {c_num:02d}"),
                         })
 
-    if groq_tasks:
+    if no_llm:
+        synthesize_offline_linguistic_analysis(target_dir, chapters_meta, prefix)
+        if groq_tasks:
+            transcribe_chapters_parallel_groq(groq_tasks, max_workers=min(len(groq_tasks), 6))
+    elif groq_tasks:
         print(f"\n⚡ [DUAL-TRACK PIPELINE] Launching {len(groq_tasks)} Groq Cloud Acoustic extractions in parallel with Linguistic Analysis...", flush=True)
         with ThreadPoolExecutor(max_workers=2) as dual_executor:
             f_ling = dual_executor.submit(
@@ -1289,20 +1326,31 @@ def main():
         default=None,
         help="Stop section marker to exclude textbook exercises (e.g. 'Applications')"
     )
+    parser.add_argument("--no-llm", action="store_true", help="Skip LLM translation/vocabulary analysis (offline mode)")
+    parser.add_argument("--demo", action="store_true", help="Run zero-config offline demo on demo/sample.epub")
 
     args = parser.parse_args()
-    epub_target = args.epub or args.epub_flag
-    if not epub_target:
-        parser.error("EPUB path is required (positional or --epub)")
+    if args.demo:
+        epub_target = str(Path(__file__).resolve().parent / "demo" / "sample.epub")
+        text_only = True
+        no_llm = True
+        book_dir = Path(args.book_dir) if args.book_dir else (Path.cwd() / "output" / "demo_sample")
+    else:
+        epub_target = args.epub or args.epub_flag
+        if not epub_target:
+            parser.error("EPUB path is required (positional, --epub, or --demo)")
+        text_only = args.text_only
+        no_llm = args.no_llm
+        book_dir = Path(args.book_dir) if args.book_dir else None
 
     exclude_patterns = [p.strip() for p in args.exclude.split(",")] if args.exclude else None
     chapters_filter = [int(x.strip()) for x in args.chapters.split(",") if x.strip()] if args.chapters else None
 
     build_reader_pipeline(
         epub_path=Path(epub_target),
-        book_dir=Path(args.book_dir) if args.book_dir else None,
+        book_dir=book_dir,
         audio_dir=Path(args.audio_dir) if args.audio_dir else None,
-        text_only=args.text_only,
+        text_only=text_only,
         auto_voice=args.auto_voice,
         voice_speed=args.voice_speed,
         concurrency=args.concurrency,
@@ -1321,6 +1369,7 @@ def main():
         acoustic_provider=args.acoustic_provider,
         tts_engine=args.tts_engine,
         stop_marker=args.stop_marker,
+        no_llm=no_llm,
     )
 
 

@@ -6,7 +6,10 @@ import logging
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
-sound_samples_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'outputs', 'sound_samples.json')
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ASSETS_SOUND = os.path.join(_HERE, 'assets', 'sound_samples.json')
+_OUTPUTS_SOUND = os.path.join(_HERE, 'outputs', 'sound_samples.json')
+sound_samples_file = _ASSETS_SOUND if os.path.exists(_ASSETS_SOUND) else _OUTPUTS_SOUND
 if not os.path.exists(sound_samples_file):
     raise FileNotFoundError(
         f"Required Monkeytype mechanical keyboard sound pack missing: {sound_samples_file}. "

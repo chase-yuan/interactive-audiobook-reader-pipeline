@@ -15,7 +15,7 @@ from models import (
 )
 
 
-FIXTURE_DIR = Path(__file__).parent / "fixtures" / "phase0"
+FIXTURE_DIR = Path(__file__).resolve().parent.parent / "fixtures" / "phase0"
 
 
 class Phase0ContractTests(unittest.TestCase):
