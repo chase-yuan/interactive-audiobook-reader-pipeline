@@ -95,6 +95,23 @@
    - 必须通过统一协调入口（如 `pipeline.py` 或统一编排脚本）全自动连续流转：
      `抽取/对齐 ➔ 语言学解析 ➔ 校验门禁 ➔ 切片构建 ➔ R2同步 ➔ 生产部署 ➔ 边缘验证 ➔ 输出卡密`。
 
+---
+
+## 5. Cloud-First Compute & Content Integrity Invariants
+
+1. **CF1 (Cloud-First Acoustic Extraction — Zero Unnecessary Local GPU Heat)**:
+   - **ALWAYS** check `cloud_acoustic_engine.resolve_groq_api_keys()` first before running any Whisper transcription or forced alignment.
+   - When Groq API keys are present (`~/.config/groq/keys.json`, `~/.config/groq/key`, `~/.gemini/groq_key`, or `GROQ_API_KEY`), **MUST** use `cloud_acoustic_engine.run_groq_acoustic_extraction` / `transcribe_chapters_parallel_groq` (~335× real-time, zero local GPU heat).
+   - **NEVER** invoke local Apple Silicon MLX Whisper (`run_mlx_acoustic_extraction`) for multi-chapter jobs unless cloud keys are unavailable/exhausted or the user explicitly requests offline local execution.
+
+2. **CQ1 (Zero-Trust Content & Alignment Quality Gate)**:
+   - Structural/hash PASS is never sufficient for release. Every compiled reader must pass `quality_gate.check_content_and_alignment_integrity()` with **0 errors**:
+     - `dup_numbering == 0` (no `1. 1.` / `2. 2. 2.` in Chinese translations)
+     - `consecutive_dup_zh == 0` (no copy-pasted identical translation across consecutive different English sentences)
+     - `broken_ocr_hyphens == 0` (no broken line-wrap hyphens like `pref- erentially`)
+     - `en_zh_ratio_outliers == 0` (no extreme short-EN / giant-ZH mismatches)
+     - `uniform_timing_chapters == 0` (no synthetic uniform 0.0s-gap character-interpolated word timings; must use real acoustic forced alignment)
+
 
 
 

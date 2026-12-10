@@ -63,16 +63,28 @@ def find_chapter_audio(book_dir: Path, chapter_num: int = 1) -> Path:
         except Exception:
             pass
 
-    # Fallback to direct file matching
-    candidates = list(book_dir.glob("002*.mp3")) + list(book_dir.glob("*ch01*.mp3")) + list(book_dir.glob("*chapter_01*.mp3"))
-    if candidates:
-        return candidates[0]
+    # Fallback to direct file matching across book_dir, audio/, and raw_audio/
+    search_dirs = [book_dir, book_dir / "audio", book_dir / "raw_audio"]
+    for sdir in search_dirs:
+        if not sdir.is_dir():
+            continue
+        candidates = (
+            list(sdir.glob(f"chapter_{chapter_num:02d}*.mp3"))
+            + list(sdir.glob(f"ch{chapter_num:02d}*.mp3"))
+            + list(sdir.glob("002*.mp3"))
+            + list(sdir.glob("*ch01*.mp3"))
+            + list(sdir.glob("*chapter_01*.mp3"))
+            + list(sdir.glob("* - 002.mp3"))
+            + list(sdir.glob("001*.mp3"))
+        )
+        if candidates:
+            return candidates[0]
 
-    mp3s = sorted(book_dir.glob("*.mp3"))
-    if len(mp3s) > 1:
-        return mp3s[1]  # Often track 002 is chapter 1
-    elif mp3s:
-        return mp3s[0]
+        mp3s = sorted(sdir.glob("*.mp3"))
+        if len(mp3s) > 1:
+            return mp3s[1]  # Often track 002 is chapter 1
+        elif mp3s:
+            return mp3s[0]
 
     raise FileNotFoundError(f"No audio file found for chapter {chapter_num} in {book_dir}")
 
@@ -381,7 +393,9 @@ def generate_promo_video(
     print(f"⏱️ [PROMO] Audio timestamp offset: {audio_start:.2f}s | Duration: {duration:.1f}s")
 
     # 2. Locate local master audio file
-    audio_path = find_chapter_audio(book_dir, chapter_num=1)
+    m_chap = re.match(r"c(\d+)-", start_sentence_id)
+    chap_num = int(m_chap.group(1)) if m_chap else 1
+    audio_path = find_chapter_audio(book_dir, chapter_num=chap_num)
     print(f"🎵 [PROMO] Master Audio Source: {audio_path.name}")
 
     with tempfile.TemporaryDirectory() as tmp_dir_str:
