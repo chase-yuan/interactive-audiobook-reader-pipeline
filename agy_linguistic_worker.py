@@ -284,21 +284,17 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
     prompt = build_batch_prompt(base_prompt, batch, batch_idx, total_batches)
     last_error = ""
 
-    has_agy = shutil.which("agy") is not None
-    default_model = os.getenv("READER_AGY_MODEL", "gemini-3.8-flash-low" if has_agy else "")
+    default_model = os.getenv("READER_AGY_MODEL", "gemini-3.8-flash-low")
     env_fallbacks = os.getenv("READER_AGY_FALLBACK_MODELS", "").strip()
     if env_fallbacks:
         fallback_models = [m.strip() for m in env_fallbacks.split(",") if m.strip()]
-        if default_model and default_model not in fallback_models:
+        if default_model not in fallback_models:
             fallback_models.insert(0, default_model)
     else:
-        fallback_models = []
-        if default_model:
-            fallback_models.append(default_model)
-        if has_agy:
-            for cand in ("gemini-3.8-flash-low", "gemini-4-neon-low", "gemini-3.8-flash-medium"):
-                if cand not in fallback_models:
-                    fallback_models.append(cand)
+        fallback_models = [default_model]
+        for cand in ("gemini-3.8-flash-low", "gemini-4-neon-low", "gemini-3.8-flash-medium"):
+            if cand not in fallback_models:
+                fallback_models.append(cand)
         if os.getenv("DEEPSEEK_API_KEY") and "deepseek" not in fallback_models:
             fallback_models.append("deepseek")
         if os.getenv("OPENAI_API_KEY") and "openai" not in fallback_models:
@@ -306,18 +302,13 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
         if os.getenv("GROQ_API_KEY") and "groq" not in fallback_models:
             fallback_models.append("groq")
 
-    if not fallback_models:
-        raise RuntimeError(
-            "No LLM backend available for linguistic analysis. "
-            "Set DEEPSEEK_API_KEY, OPENAI_API_KEY, or GROQ_API_KEY, "
-            "or run with --no-llm / --demo for an offline preview."
-        )
-
     print_timeout = f"{max(int(timeout), 30)}s" if timeout < 120 else f"{int(timeout // 60)}m"
     if timeout % 60 != 0 and timeout >= 120:
         print_timeout = f"{timeout}s"
 
-    for attempt in range(1, max_batch_attempts + 1):
+    attempt = 0
+    while attempt < max_batch_attempts:
+        attempt += 1
         model_name = fallback_models[(attempt - 1) % len(fallback_models)]
         base_cmd = ["agy"]
         if model_name and model_name not in ("deepseek", "openai", "groq"):
@@ -412,6 +403,17 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
             except Exception as write_err:
                 sys.stderr.write(f"⚠️ [AGY_WORKER] Warning: Failed to persist batch cache {cache_file.name}: {write_err}\n")
             return ordered_batch
+        except FileNotFoundError:
+            api_backends = [m for m in ("deepseek", "openai", "groq") if m in fallback_models]
+            if api_backends:
+                fallback_models = api_backends
+                attempt = 0
+                continue
+            raise RuntimeError(
+                "No LLM backend available for linguistic analysis. "
+                "Set DEEPSEEK_API_KEY, OPENAI_API_KEY, or GROQ_API_KEY, "
+                "or run with --no-llm / --demo for an offline preview."
+            )
         except subprocess.TimeoutExpired:
             last_error = f"agy timed out after {timeout}s on batch {batch_idx + 1} (model {model_name})"
             sys.stderr.write(f"⚠️ [AGY_WORKER] {last_error}\n")
