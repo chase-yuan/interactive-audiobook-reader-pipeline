@@ -1843,7 +1843,13 @@ def align_sentences_with_audio(acoustic_json_path, analysis_json_path, aligned_o
         except Exception:
             pass
 
-    if audio_path and os.path.exists(audio_path):
+    acoustic_model = str(acoustic_data.get("model", "")).lower() if isinstance(acoustic_data, dict) else ""
+    skip_pcm = (
+        "groq/" in acoustic_model
+        and os.getenv("READER_FORCE_PCM_CALIBRATION") != "1"
+        and os.getenv("READER_SKIP_PCM_CALIBRATION", "1") == "1"
+    )
+    if audio_path and os.path.exists(audio_path) and not skip_pcm:
         calibrate_aligned_sentences_pcm(aligned_results, audio_path)
 
     atomic_write_json(aligned_out_path, aligned_results)

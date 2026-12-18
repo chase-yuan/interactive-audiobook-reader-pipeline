@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -31,7 +32,33 @@ from artifact_io import atomic_write_json
 GROQ_TRANSCRIPTION_ENDPOINT = "https://api.groq.com/openai/v1/audio/transcriptions"
 DEFAULT_GROQ_MODEL = "whisper-large-v3-turbo"
 MAX_GROQ_PAYLOAD_BYTES = 24 * 1024 * 1024  # 24MB safe buffer for Groq 25MB multipart limit
+MAX_GROQ_DURATION_SECONDS = 900.0  # 15m chunks stay safely under Groq 1800s ASPH single-request ceiling
 ACOUSTIC_PROFILE_VERSION = 2
+
+_MLX_FALLBACK_LOCK = threading.Lock()
+_THREAD_LOCAL = threading.local()
+
+
+def _get_thread_session():
+    if requests is None:
+        return None
+    sess = getattr(_THREAD_LOCAL, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        _THREAD_LOCAL.session = sess
+    return sess
+
+
+def _probe_audio_duration(audio_path: Path) -> Optional[float]:
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
+            capture_output=True, text=True, check=True, timeout=15
+        )
+        dur = float(probe.stdout.strip())
+        return dur if dur > 0 else None
+    except Exception:
+        return None
 
 
 def resolve_groq_api_keys(api_key: Optional[str] = None) -> List[str]:
@@ -173,6 +200,7 @@ def run_groq_acoustic_extraction(
     timeout: int = 240,
     max_retries: int = 4,
     session: Optional[requests.Session] = None,
+    _is_chunk: bool = False,
 ) -> Dict[str, Any]:
     """
     Extract word-level acoustic timestamps using Groq Whisper Cloud API.
@@ -198,6 +226,67 @@ def run_groq_acoustic_extraction(
 
     # Compute source audio SHA-256 ground truth
     source_sha256 = hashlib.sha256(src_path.read_bytes()).hexdigest()
+
+    # Duration-aware chunking: split >15m tracks so Groq's 1800s ASPH ceiling never triggers HTTP 413
+    if not _is_chunk:
+        total_dur = _probe_audio_duration(src_path)
+        if total_dur is not None and total_dur > MAX_GROQ_DURATION_SECONDS:
+            start_time = time.time()
+            with tempfile.TemporaryDirectory(prefix="groq_dur_chunks_") as tmp_dir:
+                tmp_root = Path(tmp_dir)
+                chunk_tasks = []
+                offsets = []
+                t_off = 0.0
+                c_idx = 0
+                while t_off < total_dur:
+                    c_mp3 = tmp_root / f"chunk_{c_idx:03d}.mp3"
+                    c_json = tmp_root / f"chunk_{c_idx:03d}.json"
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-v", "error", "-ss", str(t_off), "-t", str(MAX_GROQ_DURATION_SECONDS),
+                         "-i", str(src_path), "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", str(c_mp3)],
+                        check=True,
+                    )
+                    chunk_tasks.append((c_mp3, c_json, t_off, c_idx))
+                    t_off += MAX_GROQ_DURATION_SECONDS
+                    c_idx += 1
+
+                merged_words: List[Dict[str, Any]] = []
+                merged_segments: List[Dict[str, Any]] = []
+                dropped_zero = 0
+                for c_mp3, c_json, off_sec, c_i in chunk_tasks:
+                    rotated = keys_pool[c_i % len(keys_pool):] + keys_pool[:c_i % len(keys_pool)]
+                    c_res = run_groq_acoustic_extraction(
+                        c_mp3, c_json, api_key=rotated, model=model, language=language,
+                        prompt=prompt, timeout=timeout, max_retries=max_retries,
+                        session=_get_thread_session(), _is_chunk=True,
+                    )
+                    dropped_zero += int(c_res.get("dropped_zero_duration_words", 0))
+                    for w in c_res.get("words") or []:
+                        w2 = dict(w)
+                        w2["start"] = round(float(w["start"]) + off_sec, 3)
+                        w2["end"] = round(float(w["end"]) + off_sec, 3)
+                        merged_words.append(w2)
+                    for seg in c_res.get("segments") or []:
+                        s2 = dict(seg)
+                        s2["start"] = round(float(seg["start"]) + off_sec, 3)
+                        s2["end"] = round(float(seg["end"]) + off_sec, 3)
+                        merged_segments.append(s2)
+
+                output_data = {
+                    "schema_version": 2,
+                    "acoustic_profile_version": ACOUSTIC_PROFILE_VERSION,
+                    "model": f"groq/{model}",
+                    "source_audio_sha256": source_sha256,
+                    "transcription_options": {"language": language, "word_timestamps": True, "chunked_duration_sec": MAX_GROQ_DURATION_SECONDS},
+                    "word_timestamps": True,
+                    "dropped_zero_duration_words": dropped_zero,
+                    "segments": merged_segments,
+                    "words": merged_words,
+                }
+                atomic_write_json(output_json_path, output_data)
+                elapsed = round(time.time() - start_time, 2)
+                print(f"⚡ [GROQ CLOUD] Chunked extraction ({len(chunk_tasks)} parts) complete in {elapsed}s! Extracted {len(merged_words)} words -> {output_json_path}", flush=True)
+                return output_data
 
     # Pre-compress if needed
     upload_path, is_temp = compress_audio_if_needed(src_path)
@@ -430,7 +519,7 @@ def transcribe_chapters_parallel_groq(
                 api_key=worker_keys,
                 model=model,
                 language=language,
-                session=session,
+                session=_get_thread_session(),
             )
             return idx, res
         except Exception as exc:
@@ -483,11 +572,12 @@ def run_acoustic_extraction(
                 raise
             print(f"⚠️ [CLOUD ACOUSTIC] Groq extraction encountered error ({exc}). Falling back to local MLX Whisper...", flush=True)
 
-    # Fallback to local Apple Silicon MLX Whisper
+    # Fallback to local Apple Silicon MLX Whisper (serialized via lock to prevent Metal VRAM OOM)
     from acoustic_whisper import run_mlx_acoustic_extraction
     mlx_model = model or "mlx-community/whisper-large-v3-turbo"
-    return run_mlx_acoustic_extraction(
-        audio_path=audio_path,
-        output_json_path=output_json_path,
-        model_name=mlx_model,
-    )
+    with _MLX_FALLBACK_LOCK:
+        return run_mlx_acoustic_extraction(
+            audio_path=audio_path,
+            output_json_path=output_json_path,
+            model_name=mlx_model,
+        )

@@ -137,6 +137,15 @@ def build_master_reader(book_title, book_subtitle, book_author, chapters_config,
 </script>
 <style>
 {get_reader_css()}
+/* Complete Mobile & Touch Elimination of Typing Mode & Mini-Window (PiP) */
+@media (max-width: 768px), (pointer: coarse) {{
+  #typingModeBtn, .dock-chip#typingModeBtn, #mobileTypingDock, .mobile-typing-dock,
+  .in-situ-hud, #inSituHud, #typingMarginalia, #typingChapterProgressBar,
+  #focusPipBtn, .focus-dock-btn.focus-pip-btn, .pip-floating-card, #inPagePipCard {{
+    display: none !important; visibility: hidden !important; pointer-events: none !important;
+    width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important;
+  }}
+}}
 </style>
 </head>
 <body onclick="closeDropdowns(event)">
@@ -799,8 +808,10 @@ let activeChapterNum = parseInt(localStorage.getItem(STORAGE_PREFIX + 'active_ch
 let autoScrollEnabled = localStorage.getItem(STORAGE_PREFIX + 'autoscroll') !== 'false';
 let currentPlayingId = null;
 let currentActiveWordEl = null;
+let currentActiveWordIndex = -1;
 let currentActiveWordStart = -1;
 let currentActiveWordEnd = -1;
+let lastWordSyncAudioTime = -1;
 
 function clearActiveWord() {
   if (currentActiveWordEl) {
@@ -811,6 +822,7 @@ function clearActiveWord() {
   for (let i = 0; i < orphans.length; i++) {
     orphans[i].classList.remove('active-word');
   }
+  currentActiveWordIndex = -1;
   currentActiveWordStart = -1;
   currentActiveWordEnd = -1;
 }
@@ -823,6 +835,7 @@ function setActiveWord(wordEl, start, end, wordIndex) {
   if (wordEl) {
     wordEl.classList.add('active-word');
     currentActiveWordEl = wordEl;
+    currentActiveWordIndex = Number.isFinite(wordIndex) ? wordIndex : -1;
     currentActiveWordStart = Number.isFinite(start) ? start : (parseFloat(wordEl.dataset.s) || -1);
     currentActiveWordEnd = Number.isFinite(end) ? end : (parseFloat(wordEl.dataset.e) || -1);
     
@@ -2985,6 +2998,7 @@ function syncPlayback() {
         if (activeUnit) {
           if (activeUnit.id !== currentPlayingId) {
             currentPlayingId = activeUnit.id;
+            lastWordSyncAudioTime = curTime;
             clearActiveWord();
             try {
               localStorage.setItem(STORAGE_PREFIX + 'last_sentence_c' + activeChapterNum, activeUnit.id);
@@ -3019,21 +3033,26 @@ function syncPlayback() {
           
           if (currentActiveWordEl && curTime >= currentActiveWordStart && curTime < currentActiveWordEnd) {
             // Short-circuit: still within active word time window
+            lastWordSyncAudioTime = Math.max(lastWordSyncAudioTime, curTime);
           } else {
             if (!activeUnit._cachedWords) {
               activeUnit._cachedWords = Array.from(activeUnit.querySelectorAll('.w'));
             }
             const wordEls = activeUnit._cachedWords;
+            // Allow backward word cursor ONLY on genuine seek (> 250ms backward), never on audio decode micro-jitter
+            const isGenuineBackwardSeek = lastWordSyncAudioTime >= 0 && curTime < (lastWordSyncAudioTime - 0.25);
+            const startIdx = (!isGenuineBackwardSeek && currentActiveWordIndex >= 0) ? currentActiveWordIndex : 0;
             let foundWord = null;
             let foundIndex = -1;
             let foundStart = -1;
             let foundEnd = -1;
-            for (let i = 0; i < wordEls.length; i++) {
+            for (let i = startIdx; i < wordEls.length; i++) {
               const w = wordEls[i];
               const ws = parseFloat(w.dataset.s);
               const wEnd = parseFloat(w.dataset.e);
               const nextStart = (i < wordEls.length - 1) ? parseFloat(wordEls[i + 1].dataset.s) : wEnd;
-              const we = (nextStart > wEnd && nextStart - wEnd <= 0.45) ? nextStart : (wEnd + 0.08);
+              // Seamless non-overlapping boundary: bridge inter-word pauses so highlight never blinks off/on mid-sentence
+              const we = (i < wordEls.length - 1 && nextStart > ws) ? nextStart : (wEnd + 0.08);
               if (curTime >= ws && curTime < we) {
                 foundWord = w;
                 foundIndex = i;
@@ -3042,13 +3061,12 @@ function syncPlayback() {
                 break;
               }
             }
-            
-            if (foundWord !== currentActiveWordEl) {
-              if (foundWord) {
-                setActiveWord(foundWord, foundStart, foundEnd, foundIndex);
-              } else {
-                clearActiveWord();
-              }
+            lastWordSyncAudioTime = isGenuineBackwardSeek ? curTime : Math.max(lastWordSyncAudioTime, curTime);
+
+            if (foundWord && foundWord !== currentActiveWordEl) {
+              setActiveWord(foundWord, foundStart, foundEnd, foundIndex);
+            } else if (!foundWord && isGenuineBackwardSeek) {
+              clearActiveWord();
             }
           }
         } else {

@@ -387,6 +387,29 @@ class AgyLinguisticWorkerTests(unittest.TestCase):
             # Verified mock_run was called twice (first timed out, second succeeded)
             self.assertEqual(mock_run.call_count, 2)
 
+    @patch("subprocess.run")
+    def test_ignores_unhashed_legacy_cache_file(self, mock_run):
+        mock_run.return_value = MagicMock(
+            returncode=0,
+            stdout=json.dumps([{"id": "s-1", "text": "Chapter two sentence.", "trans": "第二章句子。", "vocab": []}]),
+            stderr="",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cache_dir = tmp_path / ".linguistic_batch_cache"
+            cache_dir.mkdir(exist_ok=True)
+            # Legacy unhashed cache file from another chapter with same id s-1
+            (cache_dir / "cache_s-1_s-1_1.json").write_text(
+                json.dumps([{"id": "s-1", "text": "Chapter two sentence.", "trans": "第一章旧缓存。", "vocab": []}]),
+                encoding="utf-8",
+            )
+            res = process_canonical_sentences(
+                [{"id": "s-1", "text": "Chapter two sentence."}],
+                "Prompt", tmp_path, timeout=60,
+            )
+            self.assertEqual(res[0]["trans"], "第二章句子。")
+            self.assertEqual(mock_run.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
