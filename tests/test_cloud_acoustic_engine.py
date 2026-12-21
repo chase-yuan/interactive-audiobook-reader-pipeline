@@ -127,7 +127,8 @@ class TestCloudAcousticEngine(unittest.TestCase):
             audio_path.write_bytes(b"dummy audio data")
             out_json = Path(tmp_dir) / "test_acoustic_words.json"
 
-            with patch("cloud_acoustic_engine.time.sleep") as mock_sleep:
+            with patch("cloud_acoustic_engine._probe_audio_duration", return_value=60.0), \
+                 patch("cloud_acoustic_engine.time.sleep") as mock_sleep:
                 result = run_groq_acoustic_extraction(
                     audio_path=audio_path,
                     output_json_path=out_json,
@@ -164,7 +165,8 @@ class TestCloudAcousticEngine(unittest.TestCase):
             audio_path.write_bytes(b"dummy audio data")
             out_json = Path(tmp_dir) / "test_acoustic_words.json"
 
-            with patch("cloud_acoustic_engine.time.sleep") as mock_sleep:
+            with patch("cloud_acoustic_engine._probe_audio_duration", return_value=60.0), \
+                 patch("cloud_acoustic_engine.time.sleep") as mock_sleep:
                 result = run_groq_acoustic_extraction(
                     audio_path=audio_path,
                     output_json_path=out_json,
