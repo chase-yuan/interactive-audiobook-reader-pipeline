@@ -127,7 +127,8 @@ class TestCloudAcousticEngine(unittest.TestCase):
             audio_path.write_bytes(b"dummy audio data")
             out_json = Path(tmp_dir) / "test_acoustic_words.json"
 
-            with patch("cloud_acoustic_engine.time.sleep") as mock_sleep:
+            with patch("cloud_acoustic_engine._probe_audio_duration", return_value=60.0), \
+                 patch("cloud_acoustic_engine.time.sleep") as mock_sleep:
                 result = run_groq_acoustic_extraction(
                     audio_path=audio_path,
                     output_json_path=out_json,
@@ -164,7 +165,8 @@ class TestCloudAcousticEngine(unittest.TestCase):
             audio_path.write_bytes(b"dummy audio data")
             out_json = Path(tmp_dir) / "test_acoustic_words.json"
 
-            with patch("cloud_acoustic_engine.time.sleep") as mock_sleep:
+            with patch("cloud_acoustic_engine._probe_audio_duration", return_value=60.0), \
+                 patch("cloud_acoustic_engine.time.sleep") as mock_sleep:
                 result = run_groq_acoustic_extraction(
                     audio_path=audio_path,
                     output_json_path=out_json,
@@ -231,6 +233,42 @@ class TestCloudAcousticEngine(unittest.TestCase):
         res = run_acoustic_extraction("/fake/audio.mp3", "/fake/out.json", provider="auto")
         mock_mlx.assert_called_once()
         self.assertEqual(res["provider"], "mlx")
+
+    @patch("cloud_acoustic_engine._probe_audio_duration", return_value=1200.0)
+    @patch("cloud_acoustic_engine.subprocess.run")
+    @patch("cloud_acoustic_engine.requests.Session")
+    def test_duration_chunking_splits_over_900s_and_rebases_timestamps(self, mock_sess_cls, mock_subproc, mock_dur):
+        resp_c0 = MagicMock()
+        resp_c0.status_code = 200
+        resp_c0.json.return_value = {
+            "segments": [{"id": 0, "start": 0.0, "end": 1.0, "text": "Part one",
+                          "words": [{"word": "Part", "start": 0.1, "end": 0.4, "probability": 0.99}]}]
+        }
+        resp_c1 = MagicMock()
+        resp_c1.status_code = 200
+        resp_c1.json.return_value = {
+            "segments": [{"id": 0, "start": 0.0, "end": 1.0, "text": "Part two",
+                          "words": [{"word": "two", "start": 0.2, "end": 0.5, "probability": 0.99}]}]
+        }
+        mock_sess = MagicMock()
+        mock_sess.post.side_effect = [resp_c0, resp_c1]
+        mock_sess_cls.return_value = mock_sess
+
+        def fake_ffmpeg(cmd, **kwargs):
+            # Create dummy chunk mp3 at cmd[-1]
+            Path(cmd[-1]).write_bytes(b"chunk")
+            return MagicMock(returncode=0)
+        mock_subproc.side_effect = fake_ffmpeg
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            audio_path = Path(tmp_dir) / "long.mp3"
+            audio_path.write_bytes(b"dummy long mp3")
+            out_json = Path(tmp_dir) / "long_words.json"
+            res = run_groq_acoustic_extraction(audio_path, out_json, api_key=["k1", "k2"])
+            self.assertEqual(mock_sess.post.call_count, 2)
+            self.assertEqual(len(res["words"]), 2)
+            self.assertAlmostEqual(res["words"][0]["start"], 0.1, places=3)
+            self.assertAlmostEqual(res["words"][1]["start"], 900.2, places=3)
 
 
 if __name__ == "__main__":

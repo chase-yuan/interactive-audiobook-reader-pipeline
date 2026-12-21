@@ -653,3 +653,7 @@ class HTMLBuilderTests(unittest.TestCase):
             self.assertNotIn("&amp;quot;", rendered)
             # Must properly escape into data-trans attribute
             self.assertIn('data-trans="他说：“你好 &amp; 欢迎”。"', rendered)
+            # Must natively embed Mobile Eradication CSS and monotonic Focus word-cursor guard
+            self.assertIn("Complete Mobile & Touch Elimination", rendered)
+            self.assertIn("lastWordSyncAudioTime", rendered)
+            self.assertIn("isGenuineBackwardSeek", rendered)

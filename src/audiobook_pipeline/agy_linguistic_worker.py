@@ -255,20 +255,19 @@ def _call_groq_batch(prompt: str, timeout: int = 120) -> str:
 
 
 def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, total_batches: int,
-                          cwd: Path, timeout: int, max_batch_attempts: int) -> list[dict]:
+                          cwd: Path, timeout: int, max_batch_attempts: int, env: dict[str, str] | None = None) -> list[dict]:
     # Checkpoint Cache: Resume seamlessly without re-running completed batches
     cache_dir = cwd / ".linguistic_batch_cache"
     cache_dir.mkdir(exist_ok=True)
     first_id = batch[0].get("id", f"idx{batch_idx}")
     last_id = batch[-1].get("id", f"idx{batch_idx}")
 
-    # Content signature prevents cache key collisions across chapters with identical sentence IDs (e.g. s-0 to s-34)
+    # Strict content-hashed cache key (never fall back to unhashed legacy_cache_file which risks cross-chapter poisoning)
     content_sig = json.dumps([item.get("id", "") + ":" + item.get("text", "") for item in batch], ensure_ascii=False)
     content_hash = hashlib.sha256(content_sig.encode("utf-8")).hexdigest()[:12]
     cache_file = cache_dir / f"cache_{first_id}_{last_id}_{len(batch)}_{content_hash}.json"
-    legacy_cache_file = cache_dir / f"cache_{first_id}_{last_id}_{len(batch)}.json"
 
-    target_cache = cache_file if cache_file.is_file() else (legacy_cache_file if legacy_cache_file.is_file() else None)
+    target_cache = cache_file if cache_file.is_file() else None
     if target_cache and target_cache.stat().st_size > 10:
         try:
             cached_data = json.loads(target_cache.read_text(encoding="utf-8"))
@@ -286,8 +285,9 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
     prompt = build_batch_prompt(base_prompt, batch, batch_idx, total_batches)
     last_error = ""
 
-    default_model = os.getenv("READER_AGY_MODEL", "gemini-3.8-flash-low")
-    env_fallbacks = os.getenv("READER_AGY_FALLBACK_MODELS", "").strip()
+    active_env = os.environ if env is None else env
+    default_model = active_env.get("READER_AGY_MODEL", "gemini-3.8-flash-low")
+    env_fallbacks = active_env.get("READER_AGY_FALLBACK_MODELS", "").strip()
     if env_fallbacks:
         fallback_models = [m.strip() for m in env_fallbacks.split(",") if m.strip()]
         if default_model not in fallback_models:
@@ -297,11 +297,11 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
         for cand in ("gemini-3.8-flash-low", "gemini-4-neon-low", "gemini-3.8-flash-medium"):
             if cand not in fallback_models:
                 fallback_models.append(cand)
-        if os.getenv("DEEPSEEK_API_KEY") and "deepseek" not in fallback_models:
+        if active_env.get("DEEPSEEK_API_KEY") and "deepseek" not in fallback_models:
             fallback_models.append("deepseek")
-        if os.getenv("OPENAI_API_KEY") and "openai" not in fallback_models:
+        if active_env.get("OPENAI_API_KEY") and "openai" not in fallback_models:
             fallback_models.append("openai")
-        if os.getenv("GROQ_API_KEY") and "groq" not in fallback_models:
+        if active_env.get("GROQ_API_KEY") and "groq" not in fallback_models:
             fallback_models.append("groq")
 
     print_timeout = f"{max(int(timeout), 30)}s" if timeout < 120 else f"{int(timeout // 60)}m"
@@ -337,7 +337,7 @@ def _process_single_batch(batch_idx: int, batch: list[dict], base_prompt: str, t
                     last_error = (completed.stderr or completed.stdout or "agy failed")[-4000:]
                     is_quota = "RESOURCE_EXHAUSTED" in last_error or "429" in last_error
                     import random
-                    wait_sec = (5 + random.uniform(1, 3)) if is_quota else min(2 * attempt, 6)
+                    wait_sec = (min(30, 2 ** attempt) + random.uniform(0.5, 2.5)) if is_quota else min(2 * attempt, 6)
                     if is_quota:
                         sys.stderr.write(f"⚠️ [AGY_WORKER] Rate limit / quota exhausted on batch {batch_idx + 1} (model {model_name}). Backing off {wait_sec:.1f}s...\n")
                     time.sleep(wait_sec)
@@ -436,8 +436,9 @@ def process_canonical_sentences(
     cwd: Path,
     chunk_size: int = CHUNK_SIZE,
     timeout: int = 120,
-    max_batch_attempts: int = 2,
+    max_batch_attempts: int = 5,
     max_workers: int = 1,
+    env: dict[str, str] | None = None,
 ) -> list[dict]:
     chunks = chunk_sentences(canonical_data, chunk_size=chunk_size)
     if not chunks:
@@ -451,7 +452,7 @@ def process_canonical_sentences(
         futures = [
             executor.submit(
                 _process_single_batch,
-                batch_idx, batch, base_prompt, len(chunks), cwd, timeout, max_batch_attempts
+                batch_idx, batch, base_prompt, len(chunks), cwd, timeout, max_batch_attempts, env
             )
             for batch_idx, batch in enumerate(chunks)
         ]
@@ -473,13 +474,18 @@ def main(environ: dict[str, str] | None = None) -> int:
 
     base_prompt = PROMPT_PATH.read_text(encoding="utf-8")
     timeout = int(env.get("READER_BATCH_TIMEOUT", "120"))
+    chunk_size = int(env.get("READER_LINGUISTIC_CHUNK_SIZE", str(CHUNK_SIZE)))
+    max_attempts = int(env.get("READER_MAX_BATCH_ATTEMPTS", "5"))
 
     analyzed_data = process_canonical_sentences(
         canonical_data=canonical_data,
         base_prompt=base_prompt,
         cwd=canonical_path.parent,
+        chunk_size=chunk_size,
         timeout=timeout,
+        max_batch_attempts=max_attempts,
         max_workers=int(env.get("READER_LINGUISTIC_MAX_WORKERS", "1")),
+        env=env,
     )
 
     atomic_write_json(output_path, analyzed_data)

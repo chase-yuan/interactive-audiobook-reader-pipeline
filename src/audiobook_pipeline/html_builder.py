@@ -137,6 +137,15 @@ def build_master_reader(book_title, book_subtitle, book_author, chapters_config,
 </script>
 <style>
 {get_reader_css()}
+/* Complete Mobile & Touch Elimination of Typing Mode & Mini-Window (PiP) */
+@media (max-width: 768px), (pointer: coarse) {{
+  #typingModeBtn, .dock-chip#typingModeBtn, #mobileTypingDock, .mobile-typing-dock,
+  .in-situ-hud, #inSituHud, #typingMarginalia, #typingChapterProgressBar,
+  #focusPipBtn, .focus-dock-btn.focus-pip-btn, .pip-floating-card, #inPagePipCard {{
+    display: none !important; visibility: hidden !important; pointer-events: none !important;
+    width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important;
+  }}
+}}
 </style>
 </head>
 <body onclick="closeDropdowns(event)">
@@ -253,9 +262,41 @@ def build_master_reader(book_title, book_subtitle, book_author, chapters_config,
             except Exception:
                 pass
 
+        # Resolve optional inline figures anchored to paragraph elem_idx
+        figures_path = ch.get('figures_json') or ch.get('aligned_json', '').replace('_aligned_sentences.json', '_figures.json')
+        figures_by_elem = {}
+        if figures_path and os.path.exists(figures_path):
+            try:
+                with open(figures_path, 'r', encoding='utf-8') as ff:
+                    raw_figs = json.load(ff)
+                    if isinstance(raw_figs, dict):
+                        figures_by_elem = {int(k): v for k, v in raw_figs.items() if isinstance(v, list)}
+            except Exception:
+                pass
+
+        emitted_fig_elems = set()
+
+        def _append_figures_for(e_idx):
+            if e_idx is None or e_idx in emitted_fig_elems:
+                return
+            figs = figures_by_elem.get(e_idx)
+            if not figs:
+                return
+            emitted_fig_elems.add(e_idx)
+            for fg in figs:
+                fsrc = html.escape(fg.get("src", ""), quote=True)
+                falt = html.escape(fg.get("alt", ""), quote=True)
+                if not fsrc:
+                    continue
+                cap_html = f'<figcaption>{falt}</figcaption>' if falt and not falt.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.gif')) else ''
+                prose_blocks.append(
+                    f'        <figure class="prose-figure"><img src="{fsrc}" alt="{falt}" loading="lazy" onclick="openFigureLightbox(this)">{cap_html}</figure>'
+                )
+
         prose_blocks = []
         current_p_units = []
         current_elem_idx = None
+        _append_figures_for(-1)
 
         for s in csents:
             if s.get("text", "").strip() in ['* * *', '***', '---', '* * * *', '– – –', '— — —', '… … …', '• • •']:
@@ -371,22 +412,25 @@ def build_master_reader(book_title, book_subtitle, book_author, chapters_config,
 
             is_standalone_block = is_h or is_intext_heading or is_citation
 
-            if is_standalone_block:
-                if current_p_units:
-                    prose_blocks.append(f'        <p class="prose-p">{" ".join(current_p_units)}</p>')
-                    current_p_units = []
-                    current_elem_idx = None
-                block_cls = "prose-heading-block" if (is_h or is_intext_heading) else "prose-epigraph-block"
-                prose_blocks.append(f'        <div class="{block_cls}">{unit_markup}</div>')
-                continue
-
             elem_idx = s.get("elem_idx")
             if elem_idx is None and raw_sid in canonical_map:
                 elem_idx = canonical_map[raw_sid]
 
+            if is_standalone_block:
+                if current_p_units:
+                    prose_blocks.append(f'        <p class="prose-p">{" ".join(current_p_units)}</p>')
+                    _append_figures_for(current_elem_idx)
+                    current_p_units = []
+                    current_elem_idx = None
+                block_cls = "prose-heading-block" if (is_h or is_intext_heading) else "prose-epigraph-block"
+                prose_blocks.append(f'        <div class="{block_cls}">{unit_markup}</div>')
+                _append_figures_for(elem_idx)
+                continue
+
             if elem_idx is not None:
                 if current_p_units and current_elem_idx != elem_idx:
                     prose_blocks.append(f'        <p class="prose-p">{" ".join(current_p_units)}</p>')
+                    _append_figures_for(current_elem_idx)
                     current_p_units = []
                 current_p_units.append(unit_markup)
                 current_elem_idx = elem_idx
@@ -398,6 +442,12 @@ def build_master_reader(book_title, book_subtitle, book_author, chapters_config,
 
         if current_p_units:
             prose_blocks.append(f'        <p class="prose-p">{" ".join(current_p_units)}</p>')
+            _append_figures_for(current_elem_idx)
+
+        # Flush any trailing figures whose elem_idx was after the last emitted block
+        for rem_idx in sorted(figures_by_elem.keys()):
+            if rem_idx not in emitted_fig_elems:
+                _append_figures_for(rem_idx)
 
         html_head += "\n".join(prose_blocks) + "\n"
 
@@ -799,8 +849,10 @@ let activeChapterNum = parseInt(localStorage.getItem(STORAGE_PREFIX + 'active_ch
 let autoScrollEnabled = localStorage.getItem(STORAGE_PREFIX + 'autoscroll') !== 'false';
 let currentPlayingId = null;
 let currentActiveWordEl = null;
+let currentActiveWordIndex = -1;
 let currentActiveWordStart = -1;
 let currentActiveWordEnd = -1;
+let lastWordSyncAudioTime = -1;
 
 function clearActiveWord() {
   if (currentActiveWordEl) {
@@ -811,6 +863,7 @@ function clearActiveWord() {
   for (let i = 0; i < orphans.length; i++) {
     orphans[i].classList.remove('active-word');
   }
+  currentActiveWordIndex = -1;
   currentActiveWordStart = -1;
   currentActiveWordEnd = -1;
 }
@@ -823,6 +876,7 @@ function setActiveWord(wordEl, start, end, wordIndex) {
   if (wordEl) {
     wordEl.classList.add('active-word');
     currentActiveWordEl = wordEl;
+    currentActiveWordIndex = Number.isFinite(wordIndex) ? wordIndex : -1;
     currentActiveWordStart = Number.isFinite(start) ? start : (parseFloat(wordEl.dataset.s) || -1);
     currentActiveWordEnd = Number.isFinite(end) ? end : (parseFloat(wordEl.dataset.e) || -1);
     
@@ -2985,6 +3039,7 @@ function syncPlayback() {
         if (activeUnit) {
           if (activeUnit.id !== currentPlayingId) {
             currentPlayingId = activeUnit.id;
+            lastWordSyncAudioTime = curTime;
             clearActiveWord();
             try {
               localStorage.setItem(STORAGE_PREFIX + 'last_sentence_c' + activeChapterNum, activeUnit.id);
@@ -3019,21 +3074,26 @@ function syncPlayback() {
           
           if (currentActiveWordEl && curTime >= currentActiveWordStart && curTime < currentActiveWordEnd) {
             // Short-circuit: still within active word time window
+            lastWordSyncAudioTime = Math.max(lastWordSyncAudioTime, curTime);
           } else {
             if (!activeUnit._cachedWords) {
               activeUnit._cachedWords = Array.from(activeUnit.querySelectorAll('.w'));
             }
             const wordEls = activeUnit._cachedWords;
+            // Allow backward word cursor ONLY on genuine seek (> 250ms backward), never on audio decode micro-jitter
+            const isGenuineBackwardSeek = lastWordSyncAudioTime >= 0 && curTime < (lastWordSyncAudioTime - 0.25);
+            const startIdx = (!isGenuineBackwardSeek && currentActiveWordIndex >= 0) ? currentActiveWordIndex : 0;
             let foundWord = null;
             let foundIndex = -1;
             let foundStart = -1;
             let foundEnd = -1;
-            for (let i = 0; i < wordEls.length; i++) {
+            for (let i = startIdx; i < wordEls.length; i++) {
               const w = wordEls[i];
               const ws = parseFloat(w.dataset.s);
               const wEnd = parseFloat(w.dataset.e);
               const nextStart = (i < wordEls.length - 1) ? parseFloat(wordEls[i + 1].dataset.s) : wEnd;
-              const we = (nextStart > wEnd && nextStart - wEnd <= 0.45) ? nextStart : (wEnd + 0.08);
+              // Seamless non-overlapping boundary: bridge inter-word pauses so highlight never blinks off/on mid-sentence
+              const we = (i < wordEls.length - 1 && nextStart > ws) ? nextStart : (wEnd + 0.08);
               if (curTime >= ws && curTime < we) {
                 foundWord = w;
                 foundIndex = i;
@@ -3042,13 +3102,12 @@ function syncPlayback() {
                 break;
               }
             }
-            
-            if (foundWord !== currentActiveWordEl) {
-              if (foundWord) {
-                setActiveWord(foundWord, foundStart, foundEnd, foundIndex);
-              } else {
-                clearActiveWord();
-              }
+            lastWordSyncAudioTime = isGenuineBackwardSeek ? curTime : Math.max(lastWordSyncAudioTime, curTime);
+
+            if (foundWord && foundWord !== currentActiveWordEl) {
+              setActiveWord(foundWord, foundStart, foundEnd, foundIndex);
+            } else if (!foundWord && isGenuineBackwardSeek) {
+              clearActiveWord();
             }
           }
         } else {
@@ -3321,6 +3380,27 @@ if (bottomControlDock) {
     scheduleMainDockHide();
   });
 }
+function openFigureLightbox(imgEl) {
+  let lb = document.getElementById('figureLightbox');
+  if (!lb) {
+    lb = document.createElement('div');
+    lb.id = 'figureLightbox';
+    lb.className = 'figure-lightbox';
+    lb.innerHTML = '<img alt="">';
+    lb.addEventListener('click', () => lb.classList.remove('open'));
+    document.body.appendChild(lb);
+  }
+  const lbImg = lb.querySelector('img');
+  lbImg.src = imgEl.src;
+  lbImg.alt = imgEl.alt || '';
+  lb.classList.add('open');
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const lb = document.getElementById('figureLightbox');
+    if (lb) lb.classList.remove('open');
+  }
+});
 scheduleMainDockHide();
 </script>
 </body>

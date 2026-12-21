@@ -1,7 +1,7 @@
 # Interactive Audiobook Reader Pipeline
 
 <p align="center">
-  <b>Compile any EPUB + audiobook into an offline, single-file Apple Books-grade interactive reader with word-level Whisper sync, shadow typing, and CEFR vocabulary cards.</b>
+  <b>Compile any EPUB, audiobook, or long-form illustrated blog into an offline, single-file Apple Books-grade interactive reader with word-level Whisper sync, shadow typing, and CEFR vocabulary cards.</b>
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
 
 ![Interactive Bilingual Reader Demo](docs/images/demo_interactive_flow_v2.gif)
 
-> **Live Demo:** Open [audiblelibrary.online](https://audiblelibrary.online/books/the-psychology-of-money/) in any modern browser — zero installation required.
+> **Live Demos:** Open [The Psychology of Money](https://audiblelibrary.online/books/the-psychology-of-money/) (EPUB + Studio Audio) or [Wait But Why: The Essential Essays](https://audiblelibrary.online/books/wait-but-why/) (Illustrated Blog → Audiobook) in any modern browser — zero installation required.
 
 ---
 
@@ -47,6 +47,7 @@ python3 universal_runner.py /path/to/book.epub --text-only
 - **On-Demand Bilingual & CEFR Cards:** Pure English by default; click any sentence for idiomatic translation, IPA phonetics, and C1/C2 vocabulary notes.
 - **Interactive Shadow Typing (`K`):** Full-keyboard sentence typing with mechanical sound packs and zero layout shift (`CLS = 0`).
 - **Single-Sentence Focus Cabin (`P`):** Distraction-free card view with step-zoom typography, repetition loops, and Light / Sepia / Dark OLED themes.
+- **Illustrated Blog → Interactive Audiobook:** Turn long-form author blogs (e.g. *Wait But Why*) into anthology audiobooks with DOM-level footnote/boilerplate stripping, localized WebP figure anchoring, dark-mode illustration framing, neural TTS narration, and a 3-layer `illustrated_release_gate`.
 - **Single-File Offline HTML:** Compiles to a self-contained HTML reader with zero runtime server or database dependencies.
 
 ---
@@ -70,6 +71,14 @@ python3 universal_runner.py /path/to/book.epub --audio-dir /path/to/audio --conc
 ```bash
 pip install -e ".[tts]"        # requires ffmpeg
 python3 universal_runner.py /path/to/book.epub --auto-voice am_adam --tts-engine edge
+```
+
+### 4. Illustrated Blog / Long-Form Essay → Audiobook (`wbw_scraper` + `illustrated_release_gate`)
+```bash
+pip install -e ".[blog,tts]"   # beautifulsoup4, Pillow, edge-tts
+# Scrape & localize blog prose + WebP illustrations, synthesize narration, and verify via 3-layer gate:
+python3 -m audiobook_pipeline.wbw_scraper --help
+python3 -m audiobook_pipeline.illustrated_release_gate --help
 ```
 
 ---

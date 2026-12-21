@@ -46,7 +46,7 @@
 以离线、非破坏性、密码学门禁为底层契约，从标准 EPUB 和录音室音频出发，经历句子提取、MLX 神经声学对齐、语境难词剖析与质量门禁审计，最终编译为单文件、零外部依赖的 Apple Books 级交互式静态读物。
 
 > [!NOTE]
-> 线上生产级体验示范站：可直接使用 Safari 或任意现代浏览器访问 [audiblelibrary.online](https://audiblelibrary.online/books/the-psychology-of-money/) 查看《金钱心理学》完整交互点读效果，无需安装任何插件或配置环境。
+> 线上生产级体验示范站：可直接使用 Safari 或任意现代浏览器访问 [《金钱心理学》](https://audiblelibrary.online/books/the-psychology-of-money/)（EPUB + 录音室有声书模式）或 [《Wait But Why》精选合集](https://audiblelibrary.online/books/wait-but-why/)（**知名作者图文博客 ➔ 交互式双语有声书模式**），无需安装任何插件或配置环境。
 
 ---
 
@@ -74,6 +74,12 @@
 
 ### 5. Apple Books 级系统字体排印
 内置 San Francisco 与 New York 衬线字体族，严格遵循 44px 触控响应区，提供纯白、暖黄羊皮纸与 OLED 纯黑三种专业阅读模式。
+
+### 6. 知名作者图文博客 ➔ 交互式双语有声书（NEW）
+不再局限于 EPUB 电子书——内置 `wbw_scraper.py` 与 3 层发布门禁 `illustrated_release_gate.py`，可将 *Wait But Why* 等知名作者的长文图文博客一键转化为交互式双语有声合集：
+- **DOM 级纯净清洗**：自动剥离脚注角标（`rel="footnote"`）与博客首尾推广块（PDF/Patreon/邮件订阅导语）；
+- **插图本地化与段落锚定**：自动下载原图并压缩为 WebP，精准插排到对应段落后，并提供暗黑模式手绘插图护眼适配；
+- **3 层自动化发布门禁**：发版前自动拦截脚注残留、缺图/断图与 Playwright 真机渲染异常。
 
 ---
 
