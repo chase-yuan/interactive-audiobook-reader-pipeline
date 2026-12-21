@@ -84,6 +84,9 @@ def get_reader_css() -> str:
   /* --- Universal Semantic Tokens --- */
   --btn-primary-text: #ffffff;
   --bg-backdrop: rgba(0, 0, 0, 0.28);
+  --figure-dark-bg: #f5f5f4;
+  --figure-lightbox-bg: rgba(10, 12, 16, 0.86);
+  --figure-lightbox-img-bg: #ffffff;
 
   /* --- Focus Immersion Mode Tokens (Theme-Harmonized & Invariant) --- */
   --focus-bg: var(--bg-page);
@@ -1677,6 +1680,69 @@ body {
   font-size: 0.95rem;
   user-select: none;
   opacity: 0.7;
+}
+
+/* Inline Illustrated Figures (Wait But Why / Illustrated Books) */
+.prose-figure {
+  margin: 1.75rem auto;
+  padding: 0;
+  text-align: center;
+  max-width: 100%;
+}
+
+.prose-figure img {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+  cursor: zoom-in;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.prose-figure img:hover {
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.14);
+}
+
+[data-theme="dark"] .prose-figure img {
+  background: var(--figure-dark-bg);
+  padding: 10px;
+  filter: brightness(0.92) contrast(1.03);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+
+.prose-figure figcaption {
+  margin-top: 0.55rem;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.figure-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: var(--figure-lightbox-bg);
+  backdrop-filter: blur(6px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  cursor: zoom-out;
+}
+
+.figure-lightbox.open {
+  display: flex;
+}
+
+.figure-lightbox img {
+  max-width: 94vw;
+  max-height: 92vh;
+  border-radius: 10px;
+  background: var(--figure-lightbox-img-bg);
+  padding: 8px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
 }
 
 .editorial-notice-box {

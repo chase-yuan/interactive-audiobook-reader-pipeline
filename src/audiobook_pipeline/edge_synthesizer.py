@@ -266,7 +266,7 @@ def synthesize_chapter(
                     audio_samples = synthesize_sentence_edge(acoustic_text, voice=voice, speed=speed, target_sr=sr)
             np.savez_compressed(c_file, samples=audio_samples)
 
-        workers = min(3, len(missing_entries))
+        workers = min(int(os.getenv("EDGE_TTS_WORKERS", "20")), len(missing_entries))
         with ThreadPoolExecutor(max_workers=workers) as executor:
             list(executor.map(_fetch_entry, missing_entries))
 

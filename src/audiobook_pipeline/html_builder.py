@@ -262,9 +262,41 @@ def build_master_reader(book_title, book_subtitle, book_author, chapters_config,
             except Exception:
                 pass
 
+        # Resolve optional inline figures anchored to paragraph elem_idx
+        figures_path = ch.get('figures_json') or ch.get('aligned_json', '').replace('_aligned_sentences.json', '_figures.json')
+        figures_by_elem = {}
+        if figures_path and os.path.exists(figures_path):
+            try:
+                with open(figures_path, 'r', encoding='utf-8') as ff:
+                    raw_figs = json.load(ff)
+                    if isinstance(raw_figs, dict):
+                        figures_by_elem = {int(k): v for k, v in raw_figs.items() if isinstance(v, list)}
+            except Exception:
+                pass
+
+        emitted_fig_elems = set()
+
+        def _append_figures_for(e_idx):
+            if e_idx is None or e_idx in emitted_fig_elems:
+                return
+            figs = figures_by_elem.get(e_idx)
+            if not figs:
+                return
+            emitted_fig_elems.add(e_idx)
+            for fg in figs:
+                fsrc = html.escape(fg.get("src", ""), quote=True)
+                falt = html.escape(fg.get("alt", ""), quote=True)
+                if not fsrc:
+                    continue
+                cap_html = f'<figcaption>{falt}</figcaption>' if falt and not falt.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.gif')) else ''
+                prose_blocks.append(
+                    f'        <figure class="prose-figure"><img src="{fsrc}" alt="{falt}" loading="lazy" onclick="openFigureLightbox(this)">{cap_html}</figure>'
+                )
+
         prose_blocks = []
         current_p_units = []
         current_elem_idx = None
+        _append_figures_for(-1)
 
         for s in csents:
             if s.get("text", "").strip() in ['* * *', '***', '---', '* * * *', '– – –', '— — —', '… … …', '• • •']:
@@ -380,22 +412,25 @@ def build_master_reader(book_title, book_subtitle, book_author, chapters_config,
 
             is_standalone_block = is_h or is_intext_heading or is_citation
 
-            if is_standalone_block:
-                if current_p_units:
-                    prose_blocks.append(f'        <p class="prose-p">{" ".join(current_p_units)}</p>')
-                    current_p_units = []
-                    current_elem_idx = None
-                block_cls = "prose-heading-block" if (is_h or is_intext_heading) else "prose-epigraph-block"
-                prose_blocks.append(f'        <div class="{block_cls}">{unit_markup}</div>')
-                continue
-
             elem_idx = s.get("elem_idx")
             if elem_idx is None and raw_sid in canonical_map:
                 elem_idx = canonical_map[raw_sid]
 
+            if is_standalone_block:
+                if current_p_units:
+                    prose_blocks.append(f'        <p class="prose-p">{" ".join(current_p_units)}</p>')
+                    _append_figures_for(current_elem_idx)
+                    current_p_units = []
+                    current_elem_idx = None
+                block_cls = "prose-heading-block" if (is_h or is_intext_heading) else "prose-epigraph-block"
+                prose_blocks.append(f'        <div class="{block_cls}">{unit_markup}</div>')
+                _append_figures_for(elem_idx)
+                continue
+
             if elem_idx is not None:
                 if current_p_units and current_elem_idx != elem_idx:
                     prose_blocks.append(f'        <p class="prose-p">{" ".join(current_p_units)}</p>')
+                    _append_figures_for(current_elem_idx)
                     current_p_units = []
                 current_p_units.append(unit_markup)
                 current_elem_idx = elem_idx
@@ -407,6 +442,12 @@ def build_master_reader(book_title, book_subtitle, book_author, chapters_config,
 
         if current_p_units:
             prose_blocks.append(f'        <p class="prose-p">{" ".join(current_p_units)}</p>')
+            _append_figures_for(current_elem_idx)
+
+        # Flush any trailing figures whose elem_idx was after the last emitted block
+        for rem_idx in sorted(figures_by_elem.keys()):
+            if rem_idx not in emitted_fig_elems:
+                _append_figures_for(rem_idx)
 
         html_head += "\n".join(prose_blocks) + "\n"
 
@@ -3339,6 +3380,27 @@ if (bottomControlDock) {
     scheduleMainDockHide();
   });
 }
+function openFigureLightbox(imgEl) {
+  let lb = document.getElementById('figureLightbox');
+  if (!lb) {
+    lb = document.createElement('div');
+    lb.id = 'figureLightbox';
+    lb.className = 'figure-lightbox';
+    lb.innerHTML = '<img alt="">';
+    lb.addEventListener('click', () => lb.classList.remove('open'));
+    document.body.appendChild(lb);
+  }
+  const lbImg = lb.querySelector('img');
+  lbImg.src = imgEl.src;
+  lbImg.alt = imgEl.alt || '';
+  lb.classList.add('open');
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const lb = document.getElementById('figureLightbox');
+    if (lb) lb.classList.remove('open');
+  }
+});
 scheduleMainDockHide();
 </script>
 </body>

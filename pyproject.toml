@@ -33,7 +33,9 @@ acoustic = ["mlx-whisper>=0.4.0; sys_platform == 'darwin'"]
 whisperx = ["whisperx"]
 tts = ["edge-tts>=6.1.0", "kokoro-onnx>=0.4.0", "onnxruntime>=1.16.0", "numpy>=1.24.0"]
 deployment = ["boto3>=1.34", "Pillow>=10"]
+blog = ["beautifulsoup4>=4.12.0", "Pillow>=10"]
 all = [
+  "beautifulsoup4>=4.12.0",
   "edge-tts>=6.1.0",
   "kokoro-onnx>=0.4.0",
   "onnxruntime>=1.16.0",
@@ -79,6 +81,7 @@ py-modules = [
   "extract_epub",
   "generate_promo_video",
   "html_builder",
+  "illustrated_release_gate",
   "industrial_orchestrator",
   "inspect_epub",
   "intake_reconciler",
@@ -100,6 +103,7 @@ py-modules = [
   "sentence_metrics",
   "universal_runner",
   "validate_outputs",
+  "wbw_scraper",
   "whisperx_backend"
 ]
 
